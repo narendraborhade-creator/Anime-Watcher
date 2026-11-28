@@ -1,23 +1,42 @@
-# Scratch and temporary directories
-scratch/
-.system_generated/
-*.log
-.DS_Store
-Thumbs.db
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
 
-# Executable binaries & Large Files
-bin/
-*.exe
-*.dll
-
-# Dependencies
+# dependencies
+/node_modules
 node_modules/
-.npm/
-*.zip
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
 
-# IDE and Environment
-.vscode/
-.idea/
-*.local
-.env
-.gemini/
+# testing
+/coverage
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files (can opt-in for committing if needed)
+.env*
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
