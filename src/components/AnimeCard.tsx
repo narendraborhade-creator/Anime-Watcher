@@ -43,10 +43,20 @@ export function AnimeCard({
 
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/20 to-transparent opacity-80" />
 
-        <div className="absolute left-2.5 top-2.5 flex items-center gap-1.5">
+        <div className="absolute left-2.5 top-2.5 flex flex-wrap items-center gap-1">
           <span className="rounded-md bg-zinc-950/85 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-200 backdrop-blur">
             {anime.type || "TV"}
           </span>
+          {anime.has_sub && (
+            <span className="rounded-md bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-bold text-sky-300 ring-1 ring-sky-500/40 backdrop-blur">
+              SUB
+            </span>
+          )}
+          {anime.has_dub && (
+            <span className="rounded-md bg-orange-500/25 px-1.5 py-0.5 text-[10px] font-bold text-orange-300 ring-1 ring-orange-500/40 backdrop-blur">
+              DUB
+            </span>
+          )}
           {isAiring && (
             <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-500/40 backdrop-blur">
               Airing

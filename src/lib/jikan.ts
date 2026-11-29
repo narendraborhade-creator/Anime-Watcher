@@ -1,9 +1,20 @@
 import {
+  fetchHiAnimeEpisodes,
+  fetchHiAnimeEpisodeServers,
+  findBestHiAnimeMatch,
+  HiAnimeEpisodeEntry,
+  mapHiAnimeSuggestItem,
+  searchHiAnimeRaw,
+  StreamServerOption,
+} from "./hianime";
+import {
   fetchStudioGhibliCatalog,
   lookupMalIdByTitle,
 } from "./publicApis";
 
 export type AudioMode = "sub" | "dub";
+
+export type SearchSource = "all" | "hianime" | "anilist" | "kitsu" | "jikan";
 
 export type AnimeFilter =
   | "airing"
@@ -16,8 +27,13 @@ export interface AnimeSummary {
   mal_id: number;
   anilist_id?: number;
   kitsu_id?: string;
+  hianime_id?: number;
   has_mal_id?: boolean;
-  source?: "anilist" | "kitsu" | "jikan" | "shikimori" | "ghibli";
+  has_sub?: boolean;
+  has_dub?: boolean;
+  sub_count?: number;
+  dub_count?: number;
+  source?: "anilist" | "kitsu" | "jikan" | "hianime" | "ghibli";
   title: string;
   title_english: string | null;
   synopsis: string | null;
@@ -50,6 +66,7 @@ export interface AnimeSummary {
 
 export interface EpisodeItem {
   mal_id: number;
+  hianime_ep_id?: number;
   title: string;
   title_romanji: string | null;
   aired: string | null;
@@ -58,19 +75,24 @@ export interface EpisodeItem {
   recap: boolean;
 }
 
-export type StreamServer = "primary" | "hardsub";
+export type StreamServer = string;
 
 export interface StreamSourceResponse {
   animeId: number;
   episode: number;
   mode: AudioMode;
   server: StreamServer;
-  provider: "custom-stream-api" | "zokoanime-embed";
+  serverName: string;
+  servers: StreamServerOption[];
+  dubAvailable: boolean;
+  provider: "custom-stream-api" | "hianime-mesh" | "zokoanime-embed";
   streamUrl: string;
   streamType: "hls" | "mp4" | "embed";
   subtitleLabel: string;
   message: string;
 }
+
+export type { StreamServerOption };
 
 interface AniListMedia {
   id: number;
@@ -232,6 +254,7 @@ function mapAniListMedia(media: AniListMedia): AnimeSummary {
   return {
     mal_id: media.idMal ?? media.id,
     anilist_id: media.id,
+    has_mal_id: Boolean(media.idMal),
     source: "anilist",
     title: media.title.romaji || media.title.english || "Untitled",
     title_english: media.title.english || media.title.romaji || null,
@@ -539,53 +562,175 @@ export function buildFallbackEpisodes(
   }));
 }
 
+function normalizeCompareTitle(str: string | null | undefined): string {
+  return (str ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function fetchJikanCatalog(
+  filter: Exclude<AnimeFilter, "ghibli">,
+  query: string,
+  page: number
+): Promise<{ data: AnimeSummary[]; hasNextPage: boolean }> {
+  const trimmed = query.trim();
+  const payload = trimmed
+    ? await fetchJikan<JikanListResponse>("/anime", {
+        q: trimmed,
+        limit: 24,
+        page,
+        sfw: "true",
+        order_by: "popularity",
+      })
+    : await fetchJikan<JikanListResponse>("/top/anime", {
+        ...JIKAN_FILTER_MAP[filter],
+        page,
+      });
+
+  return {
+    data: (payload.data ?? []).map((item) => ({
+      ...item,
+      has_mal_id: true,
+      source: "jikan" as const,
+    })),
+    hasNextPage: Boolean(payload.pagination?.has_next_page),
+  };
+}
+
 /**
- * Fetches anime catalog using AniList GraphQL first, then Kitsu, Shikimori,
- * and Jikan as fallbacks (or Studio Ghibli films directly for the Ghibli tab).
+ * Fetches or searches anime across multiple servers (All Servers, HiAnime/ani-cli,
+ * AniList, Kitsu, Jikan, or Studio Ghibli).
  */
 export async function fetchAnimeCatalog(
   filter: AnimeFilter,
   query: string,
-  page: number
+  page: number,
+  searchSource: SearchSource = "all"
 ): Promise<{ data: AnimeSummary[]; hasNextPage: boolean }> {
-  if (filter === "ghibli" && !query.trim()) {
+  const trimmed = query.trim();
+
+  if (filter === "ghibli" && !trimmed) {
     return fetchStudioGhibliCatalog();
   }
 
   const standardFilter: Exclude<AnimeFilter, "ghibli"> =
     filter === "ghibli" ? "popular" : filter;
 
+  if (trimmed) {
+    if (searchSource === "hianime") {
+      const hiItems = await searchHiAnimeRaw(trimmed);
+      return {
+        data: hiItems.map(mapHiAnimeSuggestItem),
+        hasNextPage: false,
+      };
+    }
+    if (searchSource === "anilist") {
+      return fetchAniListCatalog(standardFilter, trimmed, page);
+    }
+    if (searchSource === "kitsu") {
+      return fetchKitsuCatalog(standardFilter, trimmed, page);
+    }
+    if (searchSource === "jikan") {
+      return fetchJikanCatalog(standardFilter, trimmed, page);
+    }
+
+    // "all": search metadata providers AND HiAnime (ani-cli mesh) in parallel
+    const [metaResult, hiResult] = await Promise.allSettled([
+      fetchAniListCatalog(standardFilter, trimmed, page).catch(() =>
+        fetchKitsuCatalog(standardFilter, trimmed, page)
+      ),
+      page === 1 ? searchHiAnimeRaw(trimmed) : Promise.resolve([]),
+    ]);
+
+    const metaData =
+      metaResult.status === "fulfilled" ? metaResult.value.data : [];
+    const hasNextPage =
+      metaResult.status === "fulfilled" ? metaResult.value.hasNextPage : false;
+    const hiRaw = hiResult.status === "fulfilled" ? hiResult.value : [];
+    const hiMapped = hiRaw.map(mapHiAnimeSuggestItem);
+
+    if (metaData.length === 0 && hiMapped.length > 0) {
+      return { data: hiMapped, hasNextPage: false };
+    }
+
+    if (metaData.length === 0 && hiMapped.length === 0) {
+      return fetchJikanCatalog(standardFilter, trimmed, page);
+    }
+
+    // Enrich metadata results with HiAnime Sub/Dub counts & append unique HiAnime hits
+    const matchedHiIds = new Set<number>();
+    const enriched = metaData.map((item) => {
+      const t1 = normalizeCompareTitle(item.title_english);
+      const t2 = normalizeCompareTitle(item.title);
+      const match = hiRaw.find((h) => {
+        const h1 = normalizeCompareTitle(h.title);
+        const h2 = normalizeCompareTitle(h.title_jp);
+        return (
+          (t1 && (h1 === t1 || h2 === t1)) ||
+          (t2 && (h1 === t2 || h2 === t2))
+        );
+      });
+      if (!match) return item;
+      matchedHiIds.add(match.id);
+      return {
+        ...item,
+        hianime_id: match.id,
+        has_sub: Boolean(match.has_sub ?? (match.sub_count ?? 0) > 0),
+        has_dub: Boolean(match.has_dub ?? (match.dub_count ?? 0) > 0),
+        sub_count: match.sub_count ?? undefined,
+        dub_count: match.dub_count ?? undefined,
+      };
+    });
+
+    const extraHi = hiMapped.filter((h) => !matchedHiIds.has(h.hianime_id ?? -1));
+    return {
+      data: [...enriched, ...extraHi],
+      hasNextPage,
+    };
+  }
+
+  if (searchSource === "kitsu") {
+    return fetchKitsuCatalog(standardFilter, "", page);
+  }
+  if (searchSource === "jikan") {
+    return fetchJikanCatalog(standardFilter, "", page);
+  }
+
   try {
-    return await fetchAniListCatalog(standardFilter, query, page);
+    return await fetchAniListCatalog(standardFilter, "", page);
   } catch {
     try {
-      return await fetchKitsuCatalog(standardFilter, query, page);
+      return await fetchKitsuCatalog(standardFilter, "", page);
     } catch {
-      const trimmed = query.trim();
-      const payload = trimmed
-        ? await fetchJikan<JikanListResponse>("/anime", {
-            q: trimmed,
-            limit: 24,
-            page,
-            sfw: "true",
-            order_by: "popularity",
-          })
-        : await fetchJikan<JikanListResponse>("/top/anime", {
-            ...JIKAN_FILTER_MAP[standardFilter],
-            page,
-          });
-
-      return {
-        data: payload.data ?? [],
-        hasNextPage: Boolean(payload.pagination?.has_next_page),
-      };
+      return fetchJikanCatalog(standardFilter, "", page);
     }
   }
 }
 
+function mergeHiAnimeEpisodeIds(
+  episodes: EpisodeItem[],
+  hiEpisodes: Array<{ mal_id: number; hianime_ep_id: number; title: string }>
+): EpisodeItem[] {
+  if (hiEpisodes.length === 0) return episodes;
+  const byNum = new Map(hiEpisodes.map((e) => [e.mal_id, e]));
+  return episodes.map((ep) => {
+    const hi = byNum.get(ep.mal_id);
+    if (!hi) return ep;
+    return {
+      ...ep,
+      hianime_ep_id: hi.hianime_ep_id,
+      title:
+        ep.title === `Episode ${ep.mal_id}` && hi.title
+          ? hi.title
+          : ep.title,
+    };
+  });
+}
+
 /**
- * Fetches full metadata and episode list for the selected anime,
- * matching its upstream source (AniList, Kitsu, or Jikan).
+ * Fetches full metadata, episode list, and HiAnime server IDs for the selected anime.
  */
 export async function fetchAnimeDetailAndEpisodes(
   selected: AnimeSummary
@@ -594,6 +739,47 @@ export async function fetchAnimeDetailAndEpisodes(
   episodes: EpisodeItem[];
   usingFallbackEpisodes: boolean;
 }> {
+  let activeAnime: AnimeSummary = { ...selected };
+  let baseEpisodes: EpisodeItem[] = [];
+  let usingFallbackEpisodes = true;
+
+  // Resolve HiAnime match in parallel so HD-1 (MegaPlay) Dub/Sub servers are ready immediately
+  const hiMatchPromise = activeAnime.hianime_id
+    ? Promise.resolve({
+        id: activeAnime.hianime_id,
+        has_sub: activeAnime.has_sub,
+        has_dub: activeAnime.has_dub,
+        sub_count: activeAnime.sub_count,
+        dub_count: activeAnime.dub_count,
+      })
+    : findBestHiAnimeMatch([activeAnime.title_english, activeAnime.title]).catch(
+        () => null
+      );
+
+  if (selected.source === "hianime" && selected.hianime_id) {
+    const [hiEps, malId] = await Promise.all([
+      fetchHiAnimeEpisodes(selected.hianime_id).catch(() => []),
+      selected.has_mal_id
+        ? Promise.resolve(selected.mal_id)
+        : lookupMalIdByTitle(selected.title_english || selected.title),
+    ]);
+    if (malId) {
+      activeAnime = { ...activeAnime, mal_id: malId, has_mal_id: true };
+    }
+    if (hiEps.length > 0) {
+      return {
+        anime: activeAnime,
+        episodes: hiEps,
+        usingFallbackEpisodes: false,
+      };
+    }
+    return {
+      anime: activeAnime,
+      episodes: buildFallbackEpisodes(selected.aired_episodes ?? selected.episodes),
+      usingFallbackEpisodes: true,
+    };
+  }
+
   if (selected.source === "anilist" && selected.anilist_id) {
     try {
       const gql = `
@@ -621,77 +807,39 @@ export async function fetchAnimeDetailAndEpisodes(
         const media = json.data?.Media;
         if (media) {
           const mapped = mapAniListMedia(media);
+          activeAnime = {
+            ...mapped,
+            hianime_id: activeAnime.hianime_id,
+            has_sub: activeAnime.has_sub,
+            has_dub: activeAnime.has_dub,
+            sub_count: activeAnime.sub_count,
+            dub_count: activeAnime.dub_count,
+          };
           const expectedCount = mapped.aired_episodes ?? mapped.episodes;
           const normalized = normalizeAniListEpisodes(
             media.streamingEpisodes ?? [],
             expectedCount
           );
           if (normalized.length > 0) {
-            return {
-              anime: mapped,
-              episodes: normalized,
-              usingFallbackEpisodes: false,
-            };
+            baseEpisodes = normalized;
+            usingFallbackEpisodes = false;
+          } else {
+            baseEpisodes = buildFallbackEpisodes(expectedCount);
+            usingFallbackEpisodes = true;
           }
-
-          return {
-            anime: mapped,
-            episodes: buildFallbackEpisodes(expectedCount),
-            usingFallbackEpisodes: true,
-          };
         }
       }
     } catch {
       // Fall back to existing selected summary if detail refresh fails
     }
-  }
-
-  if (selected.source === "ghibli" && !selected.has_mal_id) {
+  } else if (selected.source === "ghibli" && !selected.has_mal_id) {
     const resolvedMal = await lookupMalIdByTitle(
       selected.title_english || selected.title
     );
     if (resolvedMal) {
-      return {
-        anime: { ...selected, mal_id: resolvedMal, has_mal_id: true },
-        episodes: buildFallbackEpisodes(
-          selected.aired_episodes ?? selected.episodes
-        ),
-        usingFallbackEpisodes: true,
-      };
+      activeAnime = { ...activeAnime, mal_id: resolvedMal, has_mal_id: true };
     }
-  }
-
-  if (
-    selected.source !== "kitsu" &&
-    selected.source !== "ghibli" &&
-    selected.source !== "shikimori"
-  ) {
-    try {
-      const [detailResult, episodesResult] = await Promise.allSettled([
-        fetchJikan<JikanAnimeDetailResponse>(`/anime/${selected.mal_id}/full`),
-        fetchJikan<JikanEpisodesResponse>(`/anime/${selected.mal_id}/episodes`),
-      ]);
-
-      const anime =
-        detailResult.status === "fulfilled"
-          ? detailResult.value.data
-          : selected;
-      const rawEpisodes =
-        episodesResult.status === "fulfilled" ? episodesResult.value.data : [];
-
-      if (rawEpisodes && rawEpisodes.length > 0) {
-        return {
-          anime,
-          episodes: rawEpisodes,
-          usingFallbackEpisodes: false,
-        };
-      }
-    } catch {
-      // Fall through cleanly to fallback episodes
-    }
-  }
-
-  if (selected.source === "kitsu" && !selected.has_mal_id) {
+  } else if (selected.source === "kitsu" && !selected.has_mal_id) {
     try {
       const kitsuId = selected.kitsu_id ?? String(selected.mal_id);
       const mapRes = await fetch(`${KITSU_BASE}/anime/${kitsuId}/mappings`, {
@@ -707,69 +855,101 @@ export async function fetchAnimeDetailAndEpisodes(
           ? Number.parseInt(malEntry.attributes.externalId, 10)
           : NaN;
         if (Number.isFinite(parsedMal) && parsedMal > 0) {
-          return {
-            anime: { ...selected, mal_id: parsedMal, has_mal_id: true },
-            episodes: buildFallbackEpisodes(
-              selected.aired_episodes ?? selected.episodes
-            ),
-            usingFallbackEpisodes: true,
-          };
+          activeAnime = { ...activeAnime, mal_id: parsedMal, has_mal_id: true };
         }
       }
     } catch {
-      // Fall back to Jikan lookup if Kitsu mappings lookup fails
+      // Ignore Kitsu mappings error
     }
 
+    if (!activeAnime.has_mal_id) {
+      const resolvedMal = await lookupMalIdByTitle(
+        selected.title_english || selected.title
+      );
+      if (resolvedMal) {
+        activeAnime = { ...activeAnime, mal_id: resolvedMal, has_mal_id: true };
+      }
+    }
+  } else if (selected.source === "jikan") {
     try {
-      const search = await fetchJikan<JikanListResponse>("/anime", {
-        q: selected.title,
-        limit: 1,
-        sfw: "true",
-      });
-      const matched = search.data?.[0];
-      if (matched?.mal_id) {
-        return {
-          anime: {
-            ...selected,
-            mal_id: matched.mal_id,
-            has_mal_id: true,
-            trailer: selected.trailer ?? matched.trailer,
-          },
-          episodes: buildFallbackEpisodes(
-            selected.aired_episodes ?? selected.episodes
-          ),
-          usingFallbackEpisodes: true,
+      const [detailResult, episodesResult] = await Promise.allSettled([
+        fetchJikan<JikanAnimeDetailResponse>(`/anime/${selected.mal_id}/full`),
+        fetchJikan<JikanEpisodesResponse>(`/anime/${selected.mal_id}/episodes`),
+      ]);
+      if (detailResult.status === "fulfilled") {
+        activeAnime = {
+          ...detailResult.value.data,
+          has_mal_id: true,
+          source: "jikan",
         };
       }
+      const rawEpisodes =
+        episodesResult.status === "fulfilled" ? episodesResult.value.data : [];
+      if (rawEpisodes.length > 0) {
+        baseEpisodes = rawEpisodes;
+        usingFallbackEpisodes = false;
+      }
     } catch {
-      // Keep existing Kitsu summary if MAL lookup fails
+      // Fall through cleanly
     }
   }
 
+  const hiMatch = await hiMatchPromise;
+  let hiEpisodes: HiAnimeEpisodeEntry[] = [];
+  if (hiMatch?.id) {
+    activeAnime = {
+      ...activeAnime,
+      hianime_id: hiMatch.id,
+      has_sub: hiMatch.has_sub ?? activeAnime.has_sub,
+      has_dub: hiMatch.has_dub ?? activeAnime.has_dub,
+      sub_count: hiMatch.sub_count ?? activeAnime.sub_count,
+      dub_count: hiMatch.dub_count ?? activeAnime.dub_count,
+    };
+    hiEpisodes = await fetchHiAnimeEpisodes(hiMatch.id).catch(() => []);
+  }
+
+  if (baseEpisodes.length === 0) {
+    if (hiEpisodes.length > 0) {
+      baseEpisodes = hiEpisodes;
+      usingFallbackEpisodes = false;
+    } else {
+      baseEpisodes = buildFallbackEpisodes(
+        activeAnime.aired_episodes ?? activeAnime.episodes
+      );
+      usingFallbackEpisodes = true;
+    }
+  } else {
+    baseEpisodes = mergeHiAnimeEpisodeIds(baseEpisodes, hiEpisodes);
+  }
+
   return {
-    anime: selected,
-    episodes: buildFallbackEpisodes(
-      selected.aired_episodes ?? selected.episodes
-    ),
-    usingFallbackEpisodes: true,
+    anime: activeAnime,
+    episodes: baseEpisodes,
+    usingFallbackEpisodes,
   };
 }
 
 /**
- * Resolves a stream URL from an optional custom Sub/Dub stream backend or
- * connects directly to the ZokoAnime MAL-indexed Sub/Dub stream player.
+ * Resolves multi-server Sub/Dub streams for an episode using:
+ * 1) Optional custom stream backend (NEXT_PUBLIC_ANIME_STREAM_API_URL)
+ * 2) HiAnime (ani-cli mesh) episode servers — prioritizing HD-1 (MegaPlay) for true English Dub
+ * 3) ZokoAnime MAL-indexed Sub / Dub / HardSub embeds
  */
 export async function resolveEpisodeStream(
-  animeId: number,
-  episode: number,
+  anime: AnimeSummary,
+  episodeNumber: number,
   mode: AudioMode,
-  server: StreamServer = "primary"
+  preferredServerId?: string,
+  episodeHianimeId?: number
 ): Promise<StreamSourceResponse> {
+  const servers: StreamServerOption[] = [];
+  const malId = anime.mal_id;
+
   const customApiBase = process.env.NEXT_PUBLIC_ANIME_STREAM_API_URL?.trim();
   if (customApiBase) {
     try {
       const upstream = new URL(
-        `/api/stream?malId=${animeId}&ep=${episode}&mode=${mode}`,
+        `/api/stream?malId=${malId}&ep=${episodeNumber}&mode=${mode}`,
         customApiBase
       );
       const res = await fetch(upstream.toString(), {
@@ -778,42 +958,143 @@ export async function resolveEpisodeStream(
       if (res.ok) {
         const data = (await res.json()) as Partial<StreamSourceResponse>;
         if (data.streamUrl) {
-          return {
-            animeId,
-            episode,
+          servers.push({
+            id: "custom-stream-api",
+            name: "Custom Stream API",
+            url: data.streamUrl,
             mode,
-            server,
-            provider: "custom-stream-api",
-            streamUrl: data.streamUrl,
             streamType: data.streamType ?? "hls",
-            subtitleLabel:
-              mode === "sub" ? "Japanese Audio · English Sub" : "English Dub",
-            message: `Resolved ${mode.toUpperCase()} stream from configured stream backend.`,
-          };
+            isDubConfirmed: mode === "dub",
+          });
         }
       }
     } catch {
-      // Fall through cleanly to ZokoAnime embed when custom upstream is unavailable
+      // Fall through cleanly to HiAnime / ZokoAnime mesh
     }
   }
 
-  const track = server === "hardsub" ? "hsub" : mode;
-  const embedUrl = `${ZOKO_EMBED_BASE}/${animeId}/${episode}/${track}?color=f97316&autoplay=1`;
+  // Query HiAnime servers (provides authentic HD-1 MegaPlay Dub + Sub + ZokoStream)
+  let hiServers: { sub: StreamServerOption[]; dub: StreamServerOption[] } = {
+    sub: [],
+    dub: [],
+  };
+  let targetHiEpId = episodeHianimeId;
+  if (!targetHiEpId && anime.hianime_id) {
+    const hiEps = await fetchHiAnimeEpisodes(anime.hianime_id).catch(() => []);
+    targetHiEpId = hiEps.find((e) => e.mal_id === episodeNumber)?.hianime_ep_id;
+  }
+
+  if (targetHiEpId) {
+    hiServers = await fetchHiAnimeEpisodeServers(targetHiEpId).catch(() => ({
+      sub: [],
+      dub: [],
+    }));
+  }
+
+  const modeServers = mode === "dub" ? hiServers.dub : hiServers.sub;
+  const dubAvailable =
+    mode === "dub"
+      ? hiServers.dub.length > 0 || !targetHiEpId
+      : hiServers.dub.length > 0;
+
+  for (const srv of modeServers) {
+    if (!servers.some((existing) => existing.url === srv.url)) {
+      servers.push(srv);
+    }
+  }
+
+  // If Dub was requested and HiAnime explicitly returned NO dub servers for this episode,
+  // expose Sub servers cleanly with a clear fallback note instead of silent wrong audio
+  if (mode === "dub" && targetHiEpId && hiServers.dub.length === 0) {
+    for (const srv of hiServers.sub) {
+      if (!servers.some((existing) => existing.url === srv.url)) {
+        servers.push(srv);
+      }
+    }
+  }
+
+  // Ensure MAL-indexed ZokoAnime servers (Sub/Dub + HardSub) are available as fallbacks
+  if (anime.has_mal_id || anime.source === "anilist" || anime.source === "jikan") {
+    const zokoTrack = mode === "dub" && dubAvailable ? "dub" : "sub";
+    const zokoUrl = `${ZOKO_EMBED_BASE}/${malId}/${episodeNumber}/${zokoTrack}?color=f97316&autoplay=1`;
+    if (!servers.some((s) => s.url.startsWith(`${ZOKO_EMBED_BASE}/${malId}/${episodeNumber}/${zokoTrack}`))) {
+      servers.push({
+        id: `zoko-${zokoTrack}`,
+        name: "ZokoAnime",
+        url: zokoUrl,
+        mode: zokoTrack,
+        streamType: "embed",
+        isDubConfirmed: false,
+      });
+    }
+
+    const hardsubUrl = `${ZOKO_EMBED_BASE}/${malId}/${episodeNumber}/hsub?color=f97316&autoplay=1`;
+    if (!servers.some((s) => s.url.includes("/hsub"))) {
+      servers.push({
+        id: "zoko-hardsub",
+        name: "HardSub",
+        url: hardsubUrl,
+        mode: "sub",
+        streamType: "embed",
+        isDubConfirmed: false,
+      });
+    }
+  }
+
+  const chosen =
+    (preferredServerId
+      ? servers.find((s) => s.id === preferredServerId)
+      : undefined) ?? servers[0];
+
+  if (!chosen) {
+    const fallbackUrl = `${ZOKO_EMBED_BASE}/${malId}/${episodeNumber}/${mode}?color=f97316&autoplay=1`;
+    return {
+      animeId: malId,
+      episode: episodeNumber,
+      mode,
+      server: "zoko-fallback",
+      serverName: "ZokoAnime",
+      servers: [],
+      dubAvailable: true,
+      provider: "zokoanime-embed",
+      streamUrl: fallbackUrl,
+      streamType: "embed",
+      subtitleLabel:
+        mode === "sub"
+          ? "SUB · Japanese Audio + English Subtitles"
+          : "DUB · English Dubbed Audio",
+      message: `Streaming Ep ${episodeNumber} (${mode.toUpperCase()}) via ZokoAnime.`,
+    };
+  }
+
+  const isCustom = chosen.id === "custom-stream-api";
+  const isHiAnimeMesh = Boolean(targetHiEpId && chosen.url.includes("megaplay.buzz"));
+  const resolvedDubUnavailable = mode === "dub" && targetHiEpId !== undefined && hiServers.dub.length === 0;
 
   return {
-    animeId,
-    episode,
-    mode,
-    server,
-    provider: "zokoanime-embed",
-    streamUrl: embedUrl,
-    streamType: "embed",
-    subtitleLabel:
-      server === "hardsub"
+    animeId: malId,
+    episode: episodeNumber,
+    mode: resolvedDubUnavailable ? "sub" : chosen.mode,
+    server: chosen.id,
+    serverName: chosen.name,
+    servers,
+    dubAvailable: !resolvedDubUnavailable,
+    provider: isCustom
+      ? "custom-stream-api"
+      : isHiAnimeMesh
+        ? "hianime-mesh"
+        : "zokoanime-embed",
+    streamUrl: chosen.url,
+    streamType: chosen.streamType,
+    subtitleLabel: resolvedDubUnavailable
+      ? "English Dub unavailable for this episode · Playing SUB"
+      : chosen.id === "zoko-hardsub"
         ? "HardSub · Burned-in English Subtitles"
-        : mode === "sub"
-          ? "SUB · Japanese Audio + Multi-Language Subtitles"
-          : "DUB · English Dubbed Audio",
-    message: `Streaming MAL #${animeId} Ep ${episode} (${server === "hardsub" ? "HardSub" : mode.toUpperCase()}) via ZokoAnime HD. Switch server or audio track anytime.`,
+        : chosen.mode === "dub"
+          ? `DUB · English Audio (${chosen.name})`
+          : `SUB · Japanese Audio + Subtitles (${chosen.name})`,
+    message: resolvedDubUnavailable
+      ? `English Dub is not yet available for Ep ${episodeNumber}. Switched cleanly to ${chosen.name} (SUB).`
+      : `Streaming Ep ${episodeNumber} (${chosen.mode.toUpperCase()}) on ${chosen.name}. Switch servers above if needed.`,
   };
 }

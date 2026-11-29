@@ -320,7 +320,6 @@ export function PlayerStudio({
                     className="h-full w-full border-0"
                     allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
                     allowFullScreen
-                    referrerPolicy="no-referrer"
                   />
                 ) : (
                   <>
@@ -367,10 +366,18 @@ export function PlayerStudio({
             {/* Stream Status & Episode Navigation */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800 bg-zinc-950/60 px-5 py-3">
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-semibold text-emerald-300 ring-1 ring-emerald-500/30">
+                <span
+                  className={`rounded-full px-2.5 py-0.5 font-semibold ${
+                    audioMode === "dub" && streamSource?.dubAvailable === false
+                      ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30"
+                      : "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
+                  }`}
+                >
                   {streamSource?.provider === "custom-stream-api"
                     ? "Custom Stream API"
-                    : "HD Anime Stream"}
+                    : streamSource?.provider === "hianime-mesh"
+                      ? `ani-cli · ${streamSource.serverName}`
+                      : streamSource?.serverName || "HD Anime Stream"}
                 </span>
                 <span className="text-zinc-400">
                   {streamSource
@@ -380,31 +387,31 @@ export function PlayerStudio({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {streamSource?.provider !== "custom-stream-api" && (
+                {streamSource && streamSource.servers.length > 0 && (
                   <div
-                    className="inline-flex rounded-lg border border-zinc-800 bg-zinc-900 p-0.5"
+                    className="inline-flex flex-wrap rounded-lg border border-zinc-800 bg-zinc-900 p-0.5"
                     role="group"
                     aria-label="Stream Server"
                   >
-                    {(
-                      [
-                        { id: "primary", label: "Server 1 · Sub/Dub" },
-                        { id: "hardsub", label: "Server 2 · HardSub" },
-                      ] as const
-                    ).map((srv) => (
-                      <button
-                        key={srv.id}
-                        type="button"
-                        onClick={() => onChangeStreamServer(srv.id)}
-                        className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
-                          streamServer === srv.id
-                            ? "bg-orange-500/20 text-orange-300 ring-1 ring-orange-500/40"
-                            : "text-zinc-400 hover:text-zinc-200"
-                        }`}
-                      >
-                        {srv.label}
-                      </button>
-                    ))}
+                    {streamSource.servers.map((srv) => {
+                      const active =
+                        (streamServer && streamServer === srv.id) ||
+                        streamSource.server === srv.id;
+                      return (
+                        <button
+                          key={srv.id}
+                          type="button"
+                          onClick={() => onChangeStreamServer(srv.id)}
+                          className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                            active
+                              ? "bg-orange-500/20 text-orange-300 ring-1 ring-orange-500/40"
+                              : "text-zinc-400 hover:text-zinc-200"
+                          }`}
+                        >
+                          {srv.name}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
 

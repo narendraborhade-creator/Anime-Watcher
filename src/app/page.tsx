@@ -13,6 +13,7 @@ import {
   fetchAnimeCatalog,
   fetchAnimeDetailAndEpisodes,
   resolveEpisodeStream,
+  SearchSource,
   StreamServer,
   StreamSourceResponse,
 } from "@/lib/jikan";
@@ -30,6 +31,14 @@ const FILTERS: Array<{ id: AnimeFilter; label: string }> = [
   { id: "ghibli", label: "Studio Ghibli" },
 ];
 
+const SEARCH_SOURCES: Array<{ id: SearchSource; label: string }> = [
+  { id: "all", label: "All Servers" },
+  { id: "hianime", label: "HiAnime (ani-cli)" },
+  { id: "anilist", label: "AniList" },
+  { id: "kitsu", label: "Kitsu" },
+  { id: "jikan", label: "Jikan (MAL)" },
+];
+
 const WATCHLIST_KEY = "anime-watcher:watchlist";
 const WATCHED_KEY = "anime-watcher:watched";
 
@@ -40,6 +49,7 @@ export default function HomePage() {
   );
   const [searchInput, setSearchInput] = useState("");
   const [activeSearch, setActiveSearch] = useState("");
+  const [searchSource, setSearchSource] = useState<SearchSource>("all");
   const [page, setPage] = useState(1);
   const [hasNextPage, setHasNextPage] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -53,7 +63,7 @@ export default function HomePage() {
     null
   );
   const [audioMode, setAudioMode] = useState<AudioMode>("sub");
-  const [streamServer, setStreamServer] = useState<StreamServer>("primary");
+  const [streamServer, setStreamServer] = useState<StreamServer>("");
   const [streamSource, setStreamSource] = useState<StreamSourceResponse | null>(
     null
   );
@@ -111,6 +121,7 @@ export default function HomePage() {
       query: string,
       pageNum: number,
       append: boolean,
+      source: SearchSource,
       isCancelled?: () => boolean
     ) => {
       await Promise.resolve();
@@ -118,7 +129,7 @@ export default function HomePage() {
       setLoading(true);
       setErrorMsg(null);
       try {
-        const result = await fetchAnimeCatalog(filter, query, pageNum);
+        const result = await fetchAnimeCatalog(filter, query, pageNum, source);
 
         if (isCancelled?.()) return;
         setAnimeList((prev) =>
@@ -144,25 +155,44 @@ export default function HomePage() {
     let cancelled = false;
     void Promise.resolve().then(() => {
       if (!cancelled) {
-        void loadCatalog(activeFilter, activeSearch, 1, false, () => cancelled);
+        void loadCatalog(
+          activeFilter,
+          activeSearch,
+          1,
+          false,
+          searchSource,
+          () => cancelled
+        );
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [activeFilter, activeSearch, loadCatalog]);
+  }, [activeFilter, activeSearch, searchSource, loadCatalog]);
 
   const resolveStream = useCallback(
     async (
-      animeId: number,
-      epNum: number,
+      anime: AnimeSummary,
+      ep: EpisodeItem,
       mode: AudioMode,
-      server: StreamServer
+      preferredServerId?: StreamServer
     ) => {
       setLoadingStream(true);
       try {
-        const data = await resolveEpisodeStream(animeId, epNum, mode, server);
+        const data = await resolveEpisodeStream(
+          anime,
+          ep.mal_id,
+          mode,
+          preferredServerId || undefined,
+          ep.hianime_ep_id
+        );
         setStreamSource(data);
+        setStreamServer(data.server);
+        if (mode === "dub" && !data.dubAvailable) {
+          showToast(
+            `English Dub unavailable for Ep ${ep.mal_id}; playing SUB on ${data.serverName}.`
+          );
+        }
       } catch {
         showToast("Could not resolve episode stream.");
       } finally {
@@ -180,6 +210,7 @@ export default function HomePage() {
     setEpisodes([]);
     setSelectedEpisode(null);
     setStreamSource(null);
+    setStreamServer("");
     setLoadingEpisodes(true);
 
     setTimeout(() => {
@@ -202,12 +233,7 @@ export default function HomePage() {
             : undefined) ?? eps[0];
         setSelectedEpisode(chosen);
         markWatched(activeAnime.mal_id, chosen.mal_id);
-        void resolveStream(
-          activeAnime.mal_id,
-          chosen.mal_id,
-          audioMode,
-          streamServer
-        );
+        void resolveStream(activeAnime, chosen, audioMode);
       }
     } catch {
       showToast("Failed to load episode list.");
@@ -264,41 +290,25 @@ export default function HomePage() {
     if (!selectedAnime) return;
     setSelectedEpisode(ep);
     markWatched(selectedAnime.mal_id, ep.mal_id);
-    void resolveStream(
-      selectedAnime.mal_id,
-      ep.mal_id,
-      audioMode,
-      streamServer
-    );
+    void resolveStream(selectedAnime, ep, audioMode);
   };
 
   const handleChangeAudioMode = (nextMode: AudioMode) => {
     setAudioMode(nextMode);
-    showToast(`Switched audio preference to ${nextMode.toUpperCase()}`);
+    setStreamServer("");
+    showToast(`Switched audio mode to ${nextMode.toUpperCase()}`);
     if (selectedAnime && selectedEpisode) {
-      void resolveStream(
-        selectedAnime.mal_id,
-        selectedEpisode.mal_id,
-        nextMode,
-        streamServer
-      );
+      void resolveStream(selectedAnime, selectedEpisode, nextMode);
     }
   };
 
   const handleChangeStreamServer = (nextServer: StreamServer) => {
     setStreamServer(nextServer);
-    showToast(
-      nextServer === "hardsub"
-        ? "Switched to Server 2 (HardSub)"
-        : "Switched to Server 1 (Sub/Dub)"
-    );
+    const label =
+      streamSource?.servers.find((s) => s.id === nextServer)?.name ?? nextServer;
+    showToast(`Switched to server: ${label}`);
     if (selectedAnime && selectedEpisode) {
-      void resolveStream(
-        selectedAnime.mal_id,
-        selectedEpisode.mal_id,
-        audioMode,
-        nextServer
-      );
+      void resolveStream(selectedAnime, selectedEpisode, audioMode, nextServer);
     }
   };
 
@@ -380,14 +390,29 @@ export default function HomePage() {
 
           <form
             onSubmit={handleSearchSubmit}
-            className="flex w-full max-w-md flex-1 items-center overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/90 focus-within:border-orange-500"
+            className="flex w-full max-w-xl flex-1 items-center overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/90 focus-within:border-orange-500"
           >
+            <select
+              aria-label="Search Server"
+              value={searchSource}
+              onChange={(e) => {
+                setSearchSource(e.target.value as SearchSource);
+                setPage(1);
+              }}
+              className="border-r border-zinc-800 bg-zinc-950/90 px-2.5 py-2 text-xs font-semibold text-zinc-300 focus:outline-none"
+            >
+              {SEARCH_SOURCES.map((src) => (
+                <option key={src.id} value={src.id}>
+                  {src.label}
+                </option>
+              ))}
+            </select>
             <input
               type="search"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search anime titles (e.g. Frieren, Solo Leveling)..."
-              className="w-full bg-transparent px-4 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+              placeholder="Search anime across HiAnime, AniList, Kitsu, MAL..."
+              className="w-full bg-transparent px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
             />
             {activeSearch && (
               <button
@@ -569,7 +594,7 @@ export default function HomePage() {
                     "Discover Anime"}
             </h2>
             <p className="mt-0.5 text-xs text-zinc-400">
-              Powered by public-apis · AniList · Kitsu · Jikan · Studio Ghibli · Trace.moe
+              Powered by HiAnime (ani-cli) · AniList · Kitsu · Jikan · Studio Ghibli · Trace.moe
             </p>
           </div>
 
@@ -603,7 +628,13 @@ export default function HomePage() {
               type="button"
               onClick={() => {
                 if (activeFilter !== "watchlist") {
-                  void loadCatalog(activeFilter, activeSearch, page, false);
+                  void loadCatalog(
+                    activeFilter,
+                    activeSearch,
+                    page,
+                    false,
+                    searchSource
+                  );
                 }
               }}
               className="rounded-lg bg-red-500/20 px-3 py-1 text-xs font-semibold hover:bg-red-500/30"
@@ -644,9 +675,9 @@ export default function HomePage() {
         ) : (
           <>
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-              {displayedAnime.map((anime) => (
+              {displayedAnime.map((anime, idx) => (
                 <AnimeCard
-                  key={anime.mal_id}
+                  key={`${anime.source ?? "meta"}-${anime.mal_id}-${anime.hianime_id ?? idx}`}
                   anime={anime}
                   isBookmarked={bookmarkedIds.has(anime.mal_id)}
                   onSelect={(item) => void handleSelectAnime(item)}
@@ -667,7 +698,8 @@ export default function HomePage() {
                       activeFilter,
                       activeSearch,
                       nextPage,
-                      true
+                      true,
+                      searchSource
                     );
                   }}
                   className="rounded-xl border border-zinc-800 bg-zinc-900 px-6 py-2.5 text-sm font-semibold text-zinc-200 transition hover:border-orange-500/60 hover:text-white disabled:opacity-50"
