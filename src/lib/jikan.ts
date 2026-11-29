@@ -5,6 +5,8 @@ export type AnimeFilter = "airing" | "popular" | "upcoming" | "top";
 export interface AnimeSummary {
   mal_id: number;
   anilist_id?: number;
+  kitsu_id?: string;
+  has_mal_id?: boolean;
   source?: "anilist" | "kitsu" | "jikan";
   title: string;
   title_english: string | null;
@@ -100,6 +102,15 @@ interface AniListSingleResponse {
   errors?: Array<{ message: string }>;
 }
 
+interface KitsuMappingItem {
+  id: string;
+  type: string;
+  attributes?: {
+    externalSite?: string;
+    externalId?: string;
+  };
+}
+
 interface KitsuAnimeItem {
   id: string;
   attributes: {
@@ -114,10 +125,16 @@ interface KitsuAnimeItem {
     posterImage?: { large?: string; medium?: string; original?: string };
     youtubeVideoId?: string | null;
   };
+  relationships?: {
+    mappings?: {
+      data?: Array<{ id: string; type: string }>;
+    };
+  };
 }
 
 interface KitsuListResponse {
   data: KitsuAnimeItem[];
+  included?: KitsuMappingItem[];
   links?: { next?: string };
 }
 
@@ -241,7 +258,10 @@ function mapAniListMedia(media: AniListMedia): AnimeSummary {
   };
 }
 
-function mapKitsuItem(item: KitsuAnimeItem): AnimeSummary {
+function mapKitsuItem(
+  item: KitsuAnimeItem,
+  malIdByMappingId?: Map<string, number>
+): AnimeSummary {
   const attr = item.attributes;
   const img =
     attr.posterImage?.large ||
@@ -253,8 +273,21 @@ function mapKitsuItem(item: KitsuAnimeItem): AnimeSummary {
     : null;
   const year = attr.startDate ? Number.parseInt(attr.startDate.slice(0, 4), 10) : null;
 
+  let resolvedMalId: number | null = null;
+  if (malIdByMappingId && item.relationships?.mappings?.data) {
+    for (const rel of item.relationships.mappings.data) {
+      const found = malIdByMappingId.get(rel.id);
+      if (found) {
+        resolvedMalId = found;
+        break;
+      }
+    }
+  }
+
   return {
-    mal_id: Number.parseInt(item.id, 10) || 1,
+    mal_id: resolvedMalId ?? (Number.parseInt(item.id, 10) || 1),
+    kitsu_id: item.id,
+    has_mal_id: resolvedMalId !== null,
     source: "kitsu",
     title: attr.canonicalTitle || attr.titles?.en_jp || "Untitled",
     title_english: attr.titles?.en || attr.canonicalTitle || null,
@@ -367,6 +400,7 @@ async function fetchKitsuCatalog(
   const url = new URL(`${KITSU_BASE}/anime`);
   url.searchParams.set("page[limit]", "20");
   url.searchParams.set("page[offset]", String(offset));
+  url.searchParams.set("include", "mappings");
 
   if (query.trim()) {
     url.searchParams.set("filter[text]", query.trim());
@@ -392,8 +426,22 @@ async function fetchKitsuCatalog(
   }
 
   const json = (await res.json()) as KitsuListResponse;
+  const malIdByMappingId = new Map<string, number>();
+  for (const inc of json.included ?? []) {
+    if (
+      inc.type === "mappings" &&
+      inc.attributes?.externalSite === "myanimelist/anime" &&
+      inc.attributes.externalId
+    ) {
+      const parsedMal = Number.parseInt(inc.attributes.externalId, 10);
+      if (Number.isFinite(parsedMal) && parsedMal > 0) {
+        malIdByMappingId.set(inc.id, parsedMal);
+      }
+    }
+  }
+
   return {
-    data: (json.data ?? []).map(mapKitsuItem),
+    data: (json.data ?? []).map((item) => mapKitsuItem(item, malIdByMappingId)),
     hasNextPage: Boolean(json.links?.next),
   };
 }
@@ -603,7 +651,35 @@ export async function fetchAnimeDetailAndEpisodes(
     }
   }
 
-  if (selected.source === "kitsu") {
+  if (selected.source === "kitsu" && !selected.has_mal_id) {
+    try {
+      const kitsuId = selected.kitsu_id ?? String(selected.mal_id);
+      const mapRes = await fetch(`${KITSU_BASE}/anime/${kitsuId}/mappings`, {
+        headers: { Accept: "application/vnd.api+json" },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (mapRes.ok) {
+        const mapJson = (await mapRes.json()) as { data?: KitsuMappingItem[] };
+        const malEntry = (mapJson.data ?? []).find(
+          (m) => m.attributes?.externalSite === "myanimelist/anime"
+        );
+        const parsedMal = malEntry?.attributes?.externalId
+          ? Number.parseInt(malEntry.attributes.externalId, 10)
+          : NaN;
+        if (Number.isFinite(parsedMal) && parsedMal > 0) {
+          return {
+            anime: { ...selected, mal_id: parsedMal, has_mal_id: true },
+            episodes: buildFallbackEpisodes(
+              selected.aired_episodes ?? selected.episodes
+            ),
+            usingFallbackEpisodes: true,
+          };
+        }
+      }
+    } catch {
+      // Fall back to Jikan lookup if Kitsu mappings lookup fails
+    }
+
     try {
       const search = await fetchJikan<JikanListResponse>("/anime", {
         q: selected.title,
@@ -612,21 +688,17 @@ export async function fetchAnimeDetailAndEpisodes(
       });
       const matched = search.data?.[0];
       if (matched?.mal_id) {
-        const episodesResult = await fetchJikan<JikanEpisodesResponse>(
-          `/anime/${matched.mal_id}/episodes`
-        ).catch(() => null);
-        const rawEpisodes = episodesResult?.data ?? [];
         return {
           anime: {
             ...selected,
             mal_id: matched.mal_id,
+            has_mal_id: true,
             trailer: selected.trailer ?? matched.trailer,
           },
-          episodes:
-            rawEpisodes.length > 0
-              ? rawEpisodes
-              : buildFallbackEpisodes(selected.aired_episodes ?? selected.episodes),
-          usingFallbackEpisodes: rawEpisodes.length === 0,
+          episodes: buildFallbackEpisodes(
+            selected.aired_episodes ?? selected.episodes
+          ),
+          usingFallbackEpisodes: true,
         };
       }
     } catch {
