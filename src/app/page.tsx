@@ -390,7 +390,7 @@ export default function HomePage() {
 
           <form
             onSubmit={handleSearchSubmit}
-            className="flex w-full max-w-xl flex-1 items-center overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/90 focus-within:border-orange-500"
+            className="order-3 flex w-full min-w-0 items-center overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/90 focus-within:border-orange-500 lg:order-none lg:max-w-lg lg:flex-1"
           >
             <select
               aria-label="Search Server"
