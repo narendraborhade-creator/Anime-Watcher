@@ -51,11 +51,13 @@ export function PlayerStudio({
   // Attach HLS.js or native <video> source whenever stream changes
   const attachStream = useCallback(
     (video: HTMLVideoElement, url: string, type: "hls" | "mp4") => {
-      // Clean up previous HLS instance
+      // Clean up previous HLS instance and reset native source cleanly
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
       }
+      video.pause();
+      video.removeAttribute("src");
       setPlayerError(null);
 
       if (type === "hls" || url.endsWith(".m3u8")) {
@@ -79,7 +81,7 @@ export function PlayerStudio({
               switch (data.type) {
                 case Hls.ErrorTypes.NETWORK_ERROR:
                   setPlayerError(
-                    "Network error loading stream. The HLS source may be unavailable."
+                    "Network error loading stream. Retrying..."
                   );
                   hls.startLoad();
                   break;
@@ -92,6 +94,7 @@ export function PlayerStudio({
                     "Fatal playback error. Try another episode or toggle Sub/Dub."
                   );
                   hls.destroy();
+                  hlsRef.current = null;
                   break;
               }
             }
@@ -100,6 +103,7 @@ export function PlayerStudio({
           hls.loadSource(url);
           hls.attachMedia(video);
           hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            setPlayerError(null);
             video.play().catch(() => {});
           });
         } else {
@@ -117,10 +121,17 @@ export function PlayerStudio({
     []
   );
 
-  // When streamSource changes, attach the new stream
+  // Attach stream whenever source changes or when switching back from trailer tab
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !streamSource?.streamUrl) return;
+    if (
+      viewTab !== "episode" ||
+      loadingStream ||
+      !video ||
+      !streamSource?.streamUrl
+    ) {
+      return;
+    }
 
     attachStream(video, streamSource.streamUrl, streamSource.streamType);
 
@@ -131,6 +142,8 @@ export function PlayerStudio({
       }
     };
   }, [
+    viewTab,
+    loadingStream,
     streamSource?.streamUrl,
     streamSource?.streamType,
     streamSource?.animeId,
@@ -264,16 +277,17 @@ export function PlayerStudio({
               ) : streamSource && selectedEpisode ? (
                 <>
                   <video
-                    key={`${streamSource.animeId}-${streamSource.episode}-${streamSource.mode}`}
                     ref={videoRef}
                     controls
                     playsInline
                     className="h-full w-full"
-                    onError={() =>
-                      setPlayerError(
-                        "Video playback failed. The stream source may be unavailable."
-                      )
-                    }
+                    onError={(e) => {
+                      if (!hlsRef.current && e.currentTarget.getAttribute("src")) {
+                        setPlayerError(
+                          "Video playback failed. The stream source may be unavailable."
+                        );
+                      }
+                    }}
                   />
                   {playerError && (
                     <div className="absolute inset-0 flex items-center justify-center bg-black/80">

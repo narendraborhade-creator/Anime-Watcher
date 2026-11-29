@@ -135,7 +135,7 @@ export default function HomePage() {
     async (animeId: number, epNum: number, mode: AudioMode) => {
       setLoadingStream(true);
       try {
-        const data = await resolveEpisodeStream(animeId, epNum, mode, "mp4");
+        const data = await resolveEpisodeStream(animeId, epNum, mode, "hls");
         setStreamSource(data);
       } catch {
         showToast("Could not resolve episode stream.");
