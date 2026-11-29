@@ -12,6 +12,7 @@ import {
   fetchAnimeCatalog,
   fetchAnimeDetailAndEpisodes,
   resolveEpisodeStream,
+  StreamServer,
   StreamSourceResponse,
 } from "@/lib/jikan";
 
@@ -45,6 +46,7 @@ export default function HomePage() {
     null
   );
   const [audioMode, setAudioMode] = useState<AudioMode>("sub");
+  const [streamServer, setStreamServer] = useState<StreamServer>("primary");
   const [streamSource, setStreamSource] = useState<StreamSourceResponse | null>(
     null
   );
@@ -132,10 +134,15 @@ export default function HomePage() {
   }, [activeFilter, activeSearch, loadCatalog]);
 
   const resolveStream = useCallback(
-    async (animeId: number, epNum: number, mode: AudioMode) => {
+    async (
+      animeId: number,
+      epNum: number,
+      mode: AudioMode,
+      server: StreamServer
+    ) => {
       setLoadingStream(true);
       try {
-        const data = await resolveEpisodeStream(animeId, epNum, mode, "hls");
+        const data = await resolveEpisodeStream(animeId, epNum, mode, server);
         setStreamSource(data);
       } catch {
         showToast("Could not resolve episode stream.");
@@ -161,14 +168,20 @@ export default function HomePage() {
 
     try {
       const json = await fetchAnimeDetailAndEpisodes(anime);
-      setSelectedAnime(json.anime ?? anime);
+      const activeAnime = json.anime ?? anime;
+      setSelectedAnime(activeAnime);
       const eps = json.episodes ?? [];
       setEpisodes(eps);
       setUsingFallbackEpisodes(json.usingFallbackEpisodes);
       if (eps.length > 0) {
         setSelectedEpisode(eps[0]);
-        markWatched(anime.mal_id, eps[0].mal_id);
-        void resolveStream(anime.mal_id, eps[0].mal_id, audioMode);
+        markWatched(activeAnime.mal_id, eps[0].mal_id);
+        void resolveStream(
+          activeAnime.mal_id,
+          eps[0].mal_id,
+          audioMode,
+          streamServer
+        );
       }
     } catch {
       showToast("Failed to load episode list.");
@@ -195,14 +208,41 @@ export default function HomePage() {
     if (!selectedAnime) return;
     setSelectedEpisode(ep);
     markWatched(selectedAnime.mal_id, ep.mal_id);
-    void resolveStream(selectedAnime.mal_id, ep.mal_id, audioMode);
+    void resolveStream(
+      selectedAnime.mal_id,
+      ep.mal_id,
+      audioMode,
+      streamServer
+    );
   };
 
   const handleChangeAudioMode = (nextMode: AudioMode) => {
     setAudioMode(nextMode);
     showToast(`Switched audio preference to ${nextMode.toUpperCase()}`);
     if (selectedAnime && selectedEpisode) {
-      void resolveStream(selectedAnime.mal_id, selectedEpisode.mal_id, nextMode);
+      void resolveStream(
+        selectedAnime.mal_id,
+        selectedEpisode.mal_id,
+        nextMode,
+        streamServer
+      );
+    }
+  };
+
+  const handleChangeStreamServer = (nextServer: StreamServer) => {
+    setStreamServer(nextServer);
+    showToast(
+      nextServer === "hardsub"
+        ? "Switched to Server 2 (HardSub)"
+        : "Switched to Server 1 (Sub/Dub)"
+    );
+    if (selectedAnime && selectedEpisode) {
+      void resolveStream(
+        selectedAnime.mal_id,
+        selectedEpisode.mal_id,
+        audioMode,
+        nextServer
+      );
     }
   };
 
@@ -361,6 +401,7 @@ export default function HomePage() {
           usingFallbackEpisodes={usingFallbackEpisodes}
           selectedEpisode={selectedEpisode}
           audioMode={audioMode}
+          streamServer={streamServer}
           streamSource={streamSource}
           loadingStream={loadingStream}
           watchedEpisodes={watchedMap[selectedAnime.mal_id] ?? []}
@@ -368,6 +409,7 @@ export default function HomePage() {
           onClose={() => setSelectedAnime(null)}
           onSelectEpisode={handleSelectEpisode}
           onChangeAudioMode={handleChangeAudioMode}
+          onChangeStreamServer={handleChangeStreamServer}
           onToggleBookmark={handleToggleBookmark}
         />
       )}

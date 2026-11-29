@@ -6,6 +6,7 @@ import {
   AnimeSummary,
   AudioMode,
   EpisodeItem,
+  StreamServer,
   StreamSourceResponse,
 } from "@/lib/jikan";
 
@@ -16,6 +17,7 @@ interface PlayerStudioProps {
   usingFallbackEpisodes: boolean;
   selectedEpisode: EpisodeItem | null;
   audioMode: AudioMode;
+  streamServer: StreamServer;
   streamSource: StreamSourceResponse | null;
   loadingStream: boolean;
   watchedEpisodes: number[];
@@ -23,6 +25,7 @@ interface PlayerStudioProps {
   onClose: () => void;
   onSelectEpisode: (ep: EpisodeItem) => void;
   onChangeAudioMode: (mode: AudioMode) => void;
+  onChangeStreamServer: (server: StreamServer) => void;
   onToggleBookmark: (anime: AnimeSummary) => void;
 }
 
@@ -33,6 +36,7 @@ export function PlayerStudio({
   usingFallbackEpisodes,
   selectedEpisode,
   audioMode,
+  streamServer,
   streamSource,
   loadingStream,
   watchedEpisodes,
@@ -40,6 +44,7 @@ export function PlayerStudio({
   onClose,
   onSelectEpisode,
   onChangeAudioMode,
+  onChangeStreamServer,
   onToggleBookmark,
 }: PlayerStudioProps) {
   const [episodeFilter, setEpisodeFilter] = useState("");
@@ -48,7 +53,7 @@ export function PlayerStudio({
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
 
-  // Attach HLS.js or native <video> source whenever stream changes
+  // Attach HLS.js or native <video> source whenever a direct video stream changes
   const attachStream = useCallback(
     (video: HTMLVideoElement, url: string, type: "hls" | "mp4") => {
       // Clean up previous HLS instance and reset native source cleanly
@@ -58,17 +63,11 @@ export function PlayerStudio({
       }
       video.pause();
       video.removeAttribute("src");
+      video.load();
       setPlayerError(null);
 
       if (type === "hls" || url.endsWith(".m3u8")) {
-        // If browser has native HLS support (Safari), use it directly
-        if (video.canPlayType("application/vnd.apple.mpegurl")) {
-          video.src = url;
-          video.play().catch(() => {});
-          return;
-        }
-
-        // Otherwise use hls.js
+        // Prefer hls.js whenever MediaSource is supported to avoid Chromium native ORB errors
         if (Hls.isSupported()) {
           const hls = new Hls({
             enableWorker: true,
@@ -106,6 +105,13 @@ export function PlayerStudio({
             setPlayerError(null);
             video.play().catch(() => {});
           });
+          return;
+        }
+
+        // Fallback to native HLS for browsers without MSE (e.g., iOS Safari)
+        if (video.canPlayType("application/vnd.apple.mpegurl")) {
+          video.src = url;
+          video.play().catch(() => {});
         } else {
           setPlayerError(
             "Your browser does not support HLS playback. Try Safari or a Chromium browser."
@@ -121,14 +127,15 @@ export function PlayerStudio({
     []
   );
 
-  // Attach stream whenever source changes or when switching back from trailer tab
+  // Attach direct stream whenever source changes or when switching back from trailer tab
   useEffect(() => {
     const video = videoRef.current;
     if (
       viewTab !== "episode" ||
       loadingStream ||
       !video ||
-      !streamSource?.streamUrl
+      !streamSource?.streamUrl ||
+      streamSource.streamType === "embed"
     ) {
       return;
     }
@@ -275,31 +282,43 @@ export function PlayerStudio({
                   </p>
                 </div>
               ) : streamSource && selectedEpisode ? (
-                <>
-                  <video
-                    ref={videoRef}
-                    controls
-                    playsInline
-                    className="h-full w-full"
-                    onError={(e) => {
-                      if (!hlsRef.current && e.currentTarget.getAttribute("src")) {
-                        setPlayerError(
-                          "Video playback failed. The stream source may be unavailable."
-                        );
-                      }
-                    }}
+                streamSource.streamType === "embed" ? (
+                  <iframe
+                    key={streamSource.streamUrl}
+                    src={streamSource.streamUrl}
+                    title={`${anime.title_english || anime.title} Episode ${selectedEpisode.mal_id} (${audioMode.toUpperCase()})`}
+                    className="h-full w-full border-0"
+                    allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+                    allowFullScreen
+                    referrerPolicy="no-referrer"
                   />
-                  {playerError && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-black/80">
-                      <div className="rounded-xl bg-zinc-900 border border-red-500/40 p-6 text-center max-w-sm">
-                        <p className="text-sm text-red-300 font-medium">{playerError}</p>
-                        <p className="text-xs text-zinc-500 mt-2">
-                          Try switching between Sub/Dub or selecting a different episode.
-                        </p>
+                ) : (
+                  <>
+                    <video
+                      ref={videoRef}
+                      controls
+                      playsInline
+                      className="h-full w-full"
+                      onError={(e) => {
+                        if (!hlsRef.current && e.currentTarget.getAttribute("src")) {
+                          setPlayerError(
+                            "Video playback failed. The stream source may be unavailable."
+                          );
+                        }
+                      }}
+                    />
+                    {playerError && (
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/80">
+                        <div className="rounded-xl bg-zinc-900 border border-red-500/40 p-6 text-center max-w-sm">
+                          <p className="text-sm text-red-300 font-medium">{playerError}</p>
+                          <p className="text-xs text-zinc-500 mt-2">
+                            Try switching between Sub/Dub or selecting a different episode.
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                  )}
-                </>
+                    )}
+                  </>
+                )
               ) : (
                 <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-zinc-400">
                   <span className="flex h-14 w-14 items-center justify-center rounded-full bg-orange-500/15 text-2xl text-orange-400 ring-1 ring-orange-500/30">
@@ -318,16 +337,10 @@ export function PlayerStudio({
             {/* Stream Status & Episode Navigation */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800 bg-zinc-950/60 px-5 py-3">
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span
-                  className={`rounded-full px-2.5 py-0.5 font-semibold ${
-                    streamSource?.provider === "custom-stream-api"
-                      ? "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
-                      : "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30"
-                  }`}
-                >
+                <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-semibold text-emerald-300 ring-1 ring-emerald-500/30">
                   {streamSource?.provider === "custom-stream-api"
                     ? "Custom Stream API"
-                    : "Preview Player"}
+                    : "HD Anime Stream"}
                 </span>
                 <span className="text-zinc-400">
                   {streamSource
@@ -336,7 +349,35 @@ export function PlayerStudio({
                 </span>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {streamSource?.provider !== "custom-stream-api" && (
+                  <div
+                    className="inline-flex rounded-lg border border-zinc-800 bg-zinc-900 p-0.5"
+                    role="group"
+                    aria-label="Stream Server"
+                  >
+                    {(
+                      [
+                        { id: "primary", label: "Server 1 · Sub/Dub" },
+                        { id: "hardsub", label: "Server 2 · HardSub" },
+                      ] as const
+                    ).map((srv) => (
+                      <button
+                        key={srv.id}
+                        type="button"
+                        onClick={() => onChangeStreamServer(srv.id)}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                          streamServer === srv.id
+                            ? "bg-orange-500/20 text-orange-300 ring-1 ring-orange-500/40"
+                            : "text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        {srv.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <button
                   type="button"
                   disabled={!prevEpisode}

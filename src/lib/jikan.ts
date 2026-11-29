@@ -46,13 +46,16 @@ export interface EpisodeItem {
   recap: boolean;
 }
 
+export type StreamServer = "primary" | "hardsub";
+
 export interface StreamSourceResponse {
   animeId: number;
   episode: number;
   mode: AudioMode;
-  provider: "custom-stream-api" | "demo-preview";
+  server: StreamServer;
+  provider: "custom-stream-api" | "zokoanime-embed";
   streamUrl: string;
-  streamType: "hls" | "mp4";
+  streamType: "hls" | "mp4" | "embed";
   subtitleLabel: string;
   message: string;
 }
@@ -136,9 +139,7 @@ interface JikanEpisodesResponse {
 const ANILIST_ENDPOINT = "https://graphql.anilist.co";
 const KITSU_BASE = "https://kitsu.io/api/edge";
 const JIKAN_BASE = "https://api.jikan.moe/v4";
-const DEMO_HLS_URL = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8";
-const DEMO_MP4_URL =
-  "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4";
+const ZOKO_EMBED_BASE = "https://zokoanime.video/stream/mal";
 
 const JIKAN_FILTER_MAP: Record<AnimeFilter, Record<string, string | number>> = {
   airing: { filter: "airing", limit: 24 },
@@ -571,6 +572,37 @@ export async function fetchAnimeDetailAndEpisodes(
     }
   }
 
+  if (selected.source === "kitsu") {
+    try {
+      const search = await fetchJikan<JikanListResponse>("/anime", {
+        q: selected.title,
+        limit: 1,
+        sfw: "true",
+      });
+      const matched = search.data?.[0];
+      if (matched?.mal_id) {
+        const episodesResult = await fetchJikan<JikanEpisodesResponse>(
+          `/anime/${matched.mal_id}/episodes`
+        ).catch(() => null);
+        const rawEpisodes = episodesResult?.data ?? [];
+        return {
+          anime: {
+            ...selected,
+            mal_id: matched.mal_id,
+            trailer: selected.trailer ?? matched.trailer,
+          },
+          episodes:
+            rawEpisodes.length > 0
+              ? rawEpisodes
+              : buildFallbackEpisodes(selected.aired_episodes ?? selected.episodes),
+          usingFallbackEpisodes: rawEpisodes.length === 0,
+        };
+      }
+    } catch {
+      // Keep existing Kitsu summary if MAL lookup fails
+    }
+  }
+
   return {
     anime: selected,
     episodes: buildFallbackEpisodes(
@@ -582,13 +614,13 @@ export async function fetchAnimeDetailAndEpisodes(
 
 /**
  * Resolves a stream URL from an optional custom Sub/Dub stream backend or
- * falls back to the built-in preview stream.
+ * connects directly to the ZokoAnime MAL-indexed Sub/Dub stream player.
  */
 export async function resolveEpisodeStream(
   animeId: number,
   episode: number,
   mode: AudioMode,
-  format: "hls" | "mp4" = "hls"
+  server: StreamServer = "primary"
 ): Promise<StreamSourceResponse> {
   const customApiBase = process.env.NEXT_PUBLIC_ANIME_STREAM_API_URL?.trim();
   if (customApiBase) {
@@ -607,6 +639,7 @@ export async function resolveEpisodeStream(
             animeId,
             episode,
             mode,
+            server,
             provider: "custom-stream-api",
             streamUrl: data.streamUrl,
             streamType: data.streamType ?? "hls",
@@ -617,22 +650,27 @@ export async function resolveEpisodeStream(
         }
       }
     } catch {
-      // Fall through cleanly to preview stream when custom upstream is unavailable
+      // Fall through cleanly to ZokoAnime embed when custom upstream is unavailable
     }
   }
+
+  const track = server === "hardsub" ? "hsub" : mode;
+  const embedUrl = `${ZOKO_EMBED_BASE}/${animeId}/${episode}/${track}?color=f97316&autoplay=1`;
 
   return {
     animeId,
     episode,
     mode,
-    provider: "demo-preview",
-    streamUrl: format === "hls" ? DEMO_HLS_URL : DEMO_MP4_URL,
-    streamType: format,
+    server,
+    provider: "zokoanime-embed",
+    streamUrl: embedUrl,
+    streamType: "embed",
     subtitleLabel:
-      mode === "sub"
-        ? "SUB Mode · Japanese Audio + English Subtitles"
-        : "DUB Mode · English Dubbed Audio",
-    message:
-      "Preview stream active (metadata via AniList/Kitsu/Jikan). Set NEXT_PUBLIC_ANIME_STREAM_API_URL to connect a self-hosted Sub/Dub HLS provider.",
+      server === "hardsub"
+        ? "HardSub · Burned-in English Subtitles"
+        : mode === "sub"
+          ? "SUB · Japanese Audio + Multi-Language Subtitles"
+          : "DUB · English Dubbed Audio",
+    message: `Streaming MAL #${animeId} Ep ${episode} (${server === "hardsub" ? "HardSub" : mode.toUpperCase()}) via ZokoAnime HD. Switch server or audio track anytime.`,
   };
 }
