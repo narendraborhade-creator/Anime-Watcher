@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Hls from "hls.js";
 import {
   AnimeSummary,
   AudioMode,
@@ -43,7 +44,100 @@ export function PlayerStudio({
 }: PlayerStudioProps) {
   const [episodeFilter, setEpisodeFilter] = useState("");
   const [viewTab, setViewTab] = useState<"episode" | "trailer">("episode");
+  const [playerError, setPlayerError] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const hlsRef = useRef<Hls | null>(null);
+
+  // Attach HLS.js or native <video> source whenever stream changes
+  const attachStream = useCallback(
+    (video: HTMLVideoElement, url: string, type: "hls" | "mp4") => {
+      // Clean up previous HLS instance
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+      setPlayerError(null);
+
+      if (type === "hls" || url.endsWith(".m3u8")) {
+        // If browser has native HLS support (Safari), use it directly
+        if (video.canPlayType("application/vnd.apple.mpegurl")) {
+          video.src = url;
+          video.play().catch(() => {});
+          return;
+        }
+
+        // Otherwise use hls.js
+        if (Hls.isSupported()) {
+          const hls = new Hls({
+            enableWorker: true,
+            lowLatencyMode: false,
+          });
+          hlsRef.current = hls;
+
+          hls.on(Hls.Events.ERROR, (_event, data) => {
+            if (data.fatal) {
+              switch (data.type) {
+                case Hls.ErrorTypes.NETWORK_ERROR:
+                  setPlayerError(
+                    "Network error loading stream. The HLS source may be unavailable."
+                  );
+                  hls.startLoad();
+                  break;
+                case Hls.ErrorTypes.MEDIA_ERROR:
+                  setPlayerError("Media error — attempting recovery...");
+                  hls.recoverMediaError();
+                  break;
+                default:
+                  setPlayerError(
+                    "Fatal playback error. Try another episode or toggle Sub/Dub."
+                  );
+                  hls.destroy();
+                  break;
+              }
+            }
+          });
+
+          hls.loadSource(url);
+          hls.attachMedia(video);
+          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            video.play().catch(() => {});
+          });
+        } else {
+          setPlayerError(
+            "Your browser does not support HLS playback. Try Safari or a Chromium browser."
+          );
+        }
+      } else {
+        // MP4 — direct assignment
+        video.src = url;
+        video.load();
+        video.play().catch(() => {});
+      }
+    },
+    []
+  );
+
+  // When streamSource changes, attach the new stream
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !streamSource?.streamUrl) return;
+
+    attachStream(video, streamSource.streamUrl, streamSource.streamType);
+
+    return () => {
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+    };
+  }, [
+    streamSource?.streamUrl,
+    streamSource?.streamType,
+    streamSource?.animeId,
+    streamSource?.episode,
+    streamSource?.mode,
+    attachStream,
+  ]);
 
   const filteredEpisodes = useMemo(() => {
     const q = episodeFilter.trim().toLowerCase();
@@ -168,14 +262,30 @@ export function PlayerStudio({
                   </p>
                 </div>
               ) : streamSource && selectedEpisode ? (
-                <video
-                  key={`${streamSource.animeId}-${streamSource.episode}-${streamSource.mode}`}
-                  ref={videoRef}
-                  src={streamSource.streamUrl}
-                  controls
-                  playsInline
-                  className="h-full w-full"
-                />
+                <>
+                  <video
+                    key={`${streamSource.animeId}-${streamSource.episode}-${streamSource.mode}`}
+                    ref={videoRef}
+                    controls
+                    playsInline
+                    className="h-full w-full"
+                    onError={() =>
+                      setPlayerError(
+                        "Video playback failed. The stream source may be unavailable."
+                      )
+                    }
+                  />
+                  {playerError && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-black/80">
+                      <div className="rounded-xl bg-zinc-900 border border-red-500/40 p-6 text-center max-w-sm">
+                        <p className="text-sm text-red-300 font-medium">{playerError}</p>
+                        <p className="text-xs text-zinc-500 mt-2">
+                          Try switching between Sub/Dub or selecting a different episode.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </>
               ) : (
                 <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-zinc-400">
                   <span className="flex h-14 w-14 items-center justify-center rounded-full bg-orange-500/15 text-2xl text-orange-400 ring-1 ring-orange-500/30">

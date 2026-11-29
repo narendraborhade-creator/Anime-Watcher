@@ -138,7 +138,7 @@ const KITSU_BASE = "https://kitsu.io/api/edge";
 const JIKAN_BASE = "https://api.jikan.moe/v4";
 const DEMO_HLS_URL = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8";
 const DEMO_MP4_URL =
-  "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4";
+  "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4";
 
 const JIKAN_FILTER_MAP: Record<AnimeFilter, Record<string, string | number>> = {
   airing: { filter: "airing", limit: 24 },
@@ -588,7 +588,7 @@ export async function resolveEpisodeStream(
   animeId: number,
   episode: number,
   mode: AudioMode,
-  format: "hls" | "mp4" = "mp4"
+  format: "hls" | "mp4" = "hls"
 ): Promise<StreamSourceResponse> {
   const customApiBase = process.env.NEXT_PUBLIC_ANIME_STREAM_API_URL?.trim();
   if (customApiBase) {
