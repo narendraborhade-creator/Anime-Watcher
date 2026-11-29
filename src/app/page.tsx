@@ -9,6 +9,9 @@ import {
   AnimeSummary,
   AudioMode,
   EpisodeItem,
+  fetchAnimeCatalog,
+  fetchAnimeDetailAndEpisodes,
+  resolveEpisodeStream,
   StreamSourceResponse,
 } from "@/lib/jikan";
 
@@ -94,27 +97,13 @@ export default function HomePage() {
       setLoading(true);
       setErrorMsg(null);
       try {
-        const params = new URLSearchParams({
-          filter,
-          page: String(pageNum),
-        });
-        if (query.trim()) params.set("q", query.trim());
-
-        const res = await fetch(`/api/anime?${params.toString()}`);
-        const json = (await res.json()) as {
-          data?: AnimeSummary[];
-          pagination?: { has_next_page?: boolean };
-          error?: string;
-        };
+        const result = await fetchAnimeCatalog(filter, query, pageNum);
 
         if (isCancelled?.()) return;
-        if (!res.ok) {
-          throw new Error(json.error || `HTTP ${res.status}`);
-        }
-
-        const nextItems = json.data ?? [];
-        setAnimeList((prev) => (append ? [...prev, ...nextItems] : nextItems));
-        setHasNextPage(Boolean(json.pagination?.has_next_page));
+        setAnimeList((prev) =>
+          append ? [...prev, ...result.data] : result.data
+        );
+        setHasNextPage(result.hasNextPage);
       } catch (err) {
         if (isCancelled?.()) return;
         const msg =
@@ -146,11 +135,7 @@ export default function HomePage() {
     async (animeId: number, epNum: number, mode: AudioMode) => {
       setLoadingStream(true);
       try {
-        const res = await fetch(
-          `/api/episodes/${animeId}/stream?ep=${epNum}&mode=${mode}&format=mp4`
-        );
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = (await res.json()) as StreamSourceResponse;
+        const data = await resolveEpisodeStream(animeId, epNum, mode, "mp4");
         setStreamSource(data);
       } catch {
         showToast("Could not resolve episode stream.");
@@ -175,17 +160,11 @@ export default function HomePage() {
     }, 50);
 
     try {
-      const res = await fetch(`/api/anime/${anime.mal_id}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = (await res.json()) as {
-        anime: AnimeSummary;
-        episodes: EpisodeItem[];
-        usingFallbackEpisodes: boolean;
-      };
+      const json = await fetchAnimeDetailAndEpisodes(anime.mal_id);
       setSelectedAnime(json.anime ?? anime);
       const eps = json.episodes ?? [];
       setEpisodes(eps);
-      setUsingFallbackEpisodes(Boolean(json.usingFallbackEpisodes));
+      setUsingFallbackEpisodes(json.usingFallbackEpisodes);
       if (eps.length > 0) {
         setSelectedEpisode(eps[0]);
         markWatched(anime.mal_id, eps[0].mal_id);
@@ -472,7 +451,7 @@ export default function HomePage() {
                     "Discover Anime"}
             </h2>
             <p className="mt-0.5 text-xs text-zinc-400">
-              Built-in Next.js API routes powered by Jikan v4 · Sub & Dub ready
+              Powered by Jikan v4 · Sub & Dub ready
             </p>
           </div>
 
@@ -584,8 +563,7 @@ export default function HomePage() {
       </main>
 
       <footer className="border-t border-zinc-900 py-6 text-center text-xs text-zinc-500">
-        ANIME WATCHER · Built-in Next.js API Routes + Jikan v4 · Sub & Dub
-        Studio
+        ANIME WATCHER · Powered by Jikan v4 · Sub & Dub Studio
       </footer>
 
       {toast && (
