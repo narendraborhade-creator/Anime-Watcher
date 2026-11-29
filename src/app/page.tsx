@@ -569,7 +569,7 @@ export default function HomePage() {
                     "Discover Anime"}
             </h2>
             <p className="mt-0.5 text-xs text-zinc-400">
-              Powered by public-apis · AniList · Kitsu · Shikimori · Jikan · Studio Ghibli · Trace.moe
+              Powered by public-apis · AniList · Kitsu · Jikan · Studio Ghibli · Trace.moe
             </p>
           </div>
 
@@ -720,7 +720,7 @@ export default function HomePage() {
       )}
 
       <footer className="border-t border-zinc-900 py-6 text-center text-xs text-zinc-500">
-        ANIME WATCHER · public-apis: AniList · Kitsu · Shikimori · Jikan · Studio Ghibli · Trace.moe · AnimeChan · AniSkip
+        ANIME WATCHER · public-apis: AniList · Kitsu · Jikan · Studio Ghibli · Trace.moe · AnimeChan · AniSkip
       </footer>
 
       {toast && (

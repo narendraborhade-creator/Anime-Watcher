@@ -1,7 +1,6 @@
 import {
-  fetchShikimoriCatalog,
   fetchStudioGhibliCatalog,
-  lookupMalIdViaShikimori,
+  lookupMalIdByTitle,
 } from "./publicApis";
 
 export type AudioMode = "sub" | "dub";
@@ -562,28 +561,24 @@ export async function fetchAnimeCatalog(
     try {
       return await fetchKitsuCatalog(standardFilter, query, page);
     } catch {
-      try {
-        return await fetchShikimoriCatalog(standardFilter, query, page);
-      } catch {
-        const trimmed = query.trim();
-        const payload = trimmed
-          ? await fetchJikan<JikanListResponse>("/anime", {
-              q: trimmed,
-              limit: 24,
-              page,
-              sfw: "true",
-              order_by: "popularity",
-            })
-          : await fetchJikan<JikanListResponse>("/top/anime", {
-              ...JIKAN_FILTER_MAP[standardFilter],
-              page,
-            });
+      const trimmed = query.trim();
+      const payload = trimmed
+        ? await fetchJikan<JikanListResponse>("/anime", {
+            q: trimmed,
+            limit: 24,
+            page,
+            sfw: "true",
+            order_by: "popularity",
+          })
+        : await fetchJikan<JikanListResponse>("/top/anime", {
+            ...JIKAN_FILTER_MAP[standardFilter],
+            page,
+          });
 
-        return {
-          data: payload.data ?? [],
-          hasNextPage: Boolean(payload.pagination?.has_next_page),
-        };
-      }
+      return {
+        data: payload.data ?? [],
+        hasNextPage: Boolean(payload.pagination?.has_next_page),
+      };
     }
   }
 }
@@ -652,7 +647,7 @@ export async function fetchAnimeDetailAndEpisodes(
   }
 
   if (selected.source === "ghibli" && !selected.has_mal_id) {
-    const resolvedMal = await lookupMalIdViaShikimori(
+    const resolvedMal = await lookupMalIdByTitle(
       selected.title_english || selected.title
     );
     if (resolvedMal) {

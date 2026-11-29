@@ -1,27 +1,11 @@
-import type { AnimeFilter, AnimeSummary } from "./jikan";
+import type { AnimeSummary } from "./jikan";
 
-const SHIKIMORI_BASE = "https://shikimori.one/api";
+const ANILIST_ENDPOINT = "https://graphql.anilist.co";
+const KITSU_BASE = "https://kitsu.io/api/edge";
 const GHIBLI_ENDPOINT = "https://ghibliapi.vercel.app/films";
 const TRACE_MOE_ENDPOINT = "https://api.trace.moe/search?anilistInfo";
 const ANIMECHAN_ENDPOINT = "https://api.animechan.io/v1/quotes/random";
 const ANISKIP_BASE = "https://api.aniskip.com/v2/skip-times";
-
-interface ShikimoriAnimeItem {
-  id: number;
-  name: string;
-  russian?: string | null;
-  image?: {
-    original?: string | null;
-    preview?: string | null;
-  } | null;
-  url?: string | null;
-  kind?: string | null;
-  score?: string | null;
-  status?: string | null;
-  episodes?: number | null;
-  episodes_aired?: number | null;
-  aired_on?: string | null;
-}
 
 interface GhibliFilmItem {
   id: string;
@@ -80,130 +64,65 @@ export interface EpisodeSkipTimes {
   ed: { start: number; end: number } | null;
 }
 
-function mapShikimoriStatus(status: string | null | undefined): string | null {
-  switch (status) {
-    case "ongoing":
-      return "Currently Airing";
-    case "released":
-      return "Finished Airing";
-    case "anons":
-      return "Not yet aired";
-    default:
-      return status ?? null;
-  }
-}
-
-function mapShikimoriItem(item: ShikimoriAnimeItem): AnimeSummary {
-  const rawImg = item.image?.original || item.image?.preview || "";
-  const imageUrl = rawImg.startsWith("http")
-    ? rawImg
-    : rawImg
-      ? `https://shikimori.one${rawImg}`
-      : "";
-  const parsedScore = item.score ? Number.parseFloat(item.score) : NaN;
-  const parsedYear = item.aired_on
-    ? Number.parseInt(item.aired_on.slice(0, 4), 10)
-    : NaN;
-
-  return {
-    mal_id: item.id,
-    has_mal_id: true,
-    source: "shikimori",
-    title: item.name || "Untitled",
-    title_english: item.name || null,
-    synopsis: null,
-    score: Number.isFinite(parsedScore) && parsedScore > 0 ? parsedScore : null,
-    type: item.kind ? item.kind.toUpperCase() : "TV",
-    episodes: item.episodes || null,
-    aired_episodes: item.episodes_aired || item.episodes || null,
-    status: mapShikimoriStatus(item.status),
-    year: Number.isFinite(parsedYear) ? parsedYear : null,
-    rating: null,
-    url: item.url
-      ? `https://shikimori.one${item.url}`
-      : `https://myanimelist.net/anime/${item.id}`,
-    images: {
-      jpg: {
-        image_url: imageUrl,
-        large_image_url: imageUrl,
-      },
-    },
-    genres: [],
-    studios: [],
-  };
-}
-
 /**
- * Fetches anime catalog from Shikimori REST API (MAL IDs native, CORS-enabled).
+ * Resolves a real MyAnimeList ID by title search via CORS-enabled AniList GraphQL
+ * with Kitsu mappings fallback.
  */
-export async function fetchShikimoriCatalog(
-  filter: Exclude<AnimeFilter, "ghibli">,
-  query: string,
-  page: number
-): Promise<{ data: AnimeSummary[]; hasNextPage: boolean }> {
-  const url = new URL(`${SHIKIMORI_BASE}/animes`);
-  url.searchParams.set("limit", "24");
-  url.searchParams.set("page", String(page));
-  url.searchParams.set("censored", "true");
-
-  if (query.trim()) {
-    url.searchParams.set("search", query.trim());
-    url.searchParams.set("order", "popularity");
-  } else {
-    switch (filter) {
-      case "airing":
-        url.searchParams.set("status", "ongoing");
-        url.searchParams.set("order", "popularity");
-        break;
-      case "upcoming":
-        url.searchParams.set("status", "anons");
-        url.searchParams.set("order", "popularity");
-        break;
-      case "top":
-        url.searchParams.set("order", "ranked");
-        break;
-      case "popular":
-      default:
-        url.searchParams.set("order", "popularity");
-        break;
-    }
-  }
-
-  const res = await fetch(url.toString(), {
-    headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(8000),
-  });
-
-  if (!res.ok) {
-    throw new Error(`Shikimori HTTP ${res.status}`);
-  }
-
-  const items = (await res.json()) as ShikimoriAnimeItem[];
-  return {
-    data: items.map(mapShikimoriItem),
-    hasNextPage: items.length >= 24,
-  };
-}
-
-/**
- * Resolves a real MyAnimeList ID by title search via Shikimori (CORS-enabled).
- */
-export async function lookupMalIdViaShikimori(
-  title: string
-): Promise<number | null> {
+export async function lookupMalIdByTitle(title: string): Promise<number | null> {
   try {
-    const url = new URL(`${SHIKIMORI_BASE}/animes`);
-    url.searchParams.set("search", title);
-    url.searchParams.set("limit", "1");
-    url.searchParams.set("censored", "true");
+    const gql = `
+      query ($search: String) {
+        Media(search: $search, type: ANIME) {
+          idMal
+        }
+      }
+    `;
+    const res = await fetch(ANILIST_ENDPOINT, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ query: gql, variables: { search: title } }),
+      signal: AbortSignal.timeout(6000),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as {
+        data?: { Media?: { idMal?: number | null } };
+      };
+      if (json.data?.Media?.idMal) {
+        return json.data.Media.idMal;
+      }
+    }
+  } catch {
+    // Fall through cleanly to Kitsu mappings lookup
+  }
 
+  try {
+    const url = new URL(`${KITSU_BASE}/anime`);
+    url.searchParams.set("filter[text]", title);
+    url.searchParams.set("page[limit]", "1");
+    url.searchParams.set("include", "mappings");
     const res = await fetch(url.toString(), {
-      headers: { Accept: "application/json" },
+      headers: { Accept: "application/vnd.api+json" },
       signal: AbortSignal.timeout(6000),
     });
     if (!res.ok) return null;
-    const items = (await res.json()) as ShikimoriAnimeItem[];
-    return items[0]?.id ?? null;
+    const json = (await res.json()) as {
+      included?: Array<{
+        type: string;
+        attributes?: { externalSite?: string; externalId?: string };
+      }>;
+    };
+    const malEntry = (json.included ?? []).find(
+      (inc) =>
+        inc.type === "mappings" &&
+        inc.attributes?.externalSite === "myanimelist/anime"
+    );
+    const parsed = malEntry?.attributes?.externalId
+      ? Number.parseInt(malEntry.attributes.externalId, 10)
+      : NaN;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
   } catch {
     return null;
   }
