@@ -423,6 +423,43 @@ async function fetchJikan<T>(
   return (await response.json()) as T;
 }
 
+function normalizeAniListEpisodes(
+  streamEps: NonNullable<AniListMedia["streamingEpisodes"]>,
+  expectedCount: number | null | undefined
+): EpisodeItem[] {
+  const parsed = streamEps
+    .map((ep, idx) => {
+      const title = ep.title?.trim() || `Episode ${idx + 1}`;
+      const match = title.match(/^Episode\s+(\d+)/i);
+      const num = match ? Number.parseInt(match[1], 10) : idx + 1;
+      return { num, title };
+    })
+    .filter((item) => !expectedCount || item.num <= expectedCount)
+    .sort((a, b) => a.num - b.num);
+
+  // Deduplicate by episode number while keeping ascending 1..N alignment
+  const seen = new Set<number>();
+  const unique = parsed.filter((item) => {
+    if (seen.has(item.num)) return false;
+    seen.add(item.num);
+    return true;
+  });
+
+  if (unique.length === 0 || unique[0].num !== 1) {
+    return [];
+  }
+
+  return unique.map((item) => ({
+    mal_id: item.num,
+    title: item.title,
+    title_romanji: null,
+    aired: null,
+    score: null,
+    filler: false,
+    recap: false,
+  }));
+}
+
 /**
  * Generates placeholder episode entries when upstream metadata lacks per-episode titles.
  */
@@ -515,28 +552,22 @@ export async function fetchAnimeDetailAndEpisodes(
         const media = json.data?.Media;
         if (media) {
           const mapped = mapAniListMedia(media);
-          const streamEps = media.streamingEpisodes ?? [];
-          if (streamEps.length > 0) {
+          const expectedCount = mapped.aired_episodes ?? mapped.episodes;
+          const normalized = normalizeAniListEpisodes(
+            media.streamingEpisodes ?? [],
+            expectedCount
+          );
+          if (normalized.length > 0) {
             return {
               anime: mapped,
-              episodes: streamEps.map((ep, idx) => ({
-                mal_id: idx + 1,
-                title: ep.title || `Episode ${idx + 1}`,
-                title_romanji: null,
-                aired: null,
-                score: null,
-                filler: false,
-                recap: false,
-              })),
+              episodes: normalized,
               usingFallbackEpisodes: false,
             };
           }
 
           return {
             anime: mapped,
-            episodes: buildFallbackEpisodes(
-              mapped.aired_episodes ?? mapped.episodes
-            ),
+            episodes: buildFallbackEpisodes(expectedCount),
             usingFallbackEpisodes: true,
           };
         }
