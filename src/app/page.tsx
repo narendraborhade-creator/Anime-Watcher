@@ -160,7 +160,7 @@ export default function HomePage() {
     }, 50);
 
     try {
-      const json = await fetchAnimeDetailAndEpisodes(anime.mal_id);
+      const json = await fetchAnimeDetailAndEpisodes(anime);
       setSelectedAnime(json.anime ?? anime);
       const eps = json.episodes ?? [];
       setEpisodes(eps);
@@ -451,7 +451,7 @@ export default function HomePage() {
                     "Discover Anime"}
             </h2>
             <p className="mt-0.5 text-xs text-zinc-400">
-              Powered by Jikan v4 · Sub & Dub ready
+              Powered by AniList · Kitsu · Jikan · Sub & Dub ready
             </p>
           </div>
 
@@ -563,7 +563,7 @@ export default function HomePage() {
       </main>
 
       <footer className="border-t border-zinc-900 py-6 text-center text-xs text-zinc-500">
-        ANIME WATCHER · Powered by Jikan v4 · Sub & Dub Studio
+        ANIME WATCHER · Powered by AniList · Kitsu · Jikan · Sub & Dub Studio
       </footer>
 
       {toast && (
