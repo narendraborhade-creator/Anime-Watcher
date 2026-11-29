@@ -9,6 +9,14 @@ import {
   StreamServer,
   StreamSourceResponse,
 } from "@/lib/jikan";
+import { EpisodeSkipTimes, fetchEpisodeSkipTimes } from "@/lib/publicApis";
+
+function formatClock(sec: number): string {
+  const total = Math.max(0, Math.round(sec));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
 
 interface PlayerStudioProps {
   anime: AnimeSummary;
@@ -50,8 +58,30 @@ export function PlayerStudio({
   const [episodeFilter, setEpisodeFilter] = useState("");
   const [viewTab, setViewTab] = useState<"episode" | "trailer">("episode");
   const [playerError, setPlayerError] = useState<string | null>(null);
+  const [skipTimes, setSkipTimes] = useState<EpisodeSkipTimes | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const malId = streamSource?.animeId ?? anime.mal_id;
+    const ep = selectedEpisode?.mal_id;
+    if (!malId || !ep) {
+      void Promise.resolve().then(() => {
+        if (active) setSkipTimes(null);
+      });
+      return () => {
+        active = false;
+      };
+    }
+
+    void fetchEpisodeSkipTimes(malId, ep).then((times) => {
+      if (active) setSkipTimes(times);
+    });
+    return () => {
+      active = false;
+    };
+  }, [streamSource?.animeId, anime.mal_id, selectedEpisode?.mal_id]);
 
   // Attach HLS.js or native <video> source whenever a direct video stream changes
   const attachStream = useCallback(
@@ -397,9 +427,25 @@ export function PlayerStudio({
               </div>
             </div>
 
-            {streamSource?.message && (
-              <div className="border-t border-zinc-800/70 bg-zinc-950/40 px-5 py-2 text-xs text-zinc-400">
-                {streamSource.message}
+            {(streamSource?.message || skipTimes) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/70 bg-zinc-950/40 px-5 py-2 text-xs text-zinc-400">
+                <span>{streamSource?.message}</span>
+                {skipTimes && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    {skipTimes.op && (
+                      <span className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-zinc-300">
+                        Intro (OP): {formatClock(skipTimes.op.start)}–
+                        {formatClock(skipTimes.op.end)}
+                      </span>
+                    )}
+                    {skipTimes.ed && (
+                      <span className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-zinc-300">
+                        Outro (ED): {formatClock(skipTimes.ed.start)}–
+                        {formatClock(skipTimes.ed.end)}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

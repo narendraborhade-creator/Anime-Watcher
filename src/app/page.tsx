@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimeCard } from "@/components/AnimeCard";
 import { PlayerStudio } from "@/components/PlayerStudio";
+import { SceneFinderPanel } from "@/components/SceneFinderPanel";
 import {
   AnimeFilter,
   AnimeSummary,
@@ -15,12 +16,18 @@ import {
   StreamServer,
   StreamSourceResponse,
 } from "@/lib/jikan";
+import {
+  AnimeQuote,
+  fetchRandomAnimeQuote,
+  SceneMatch,
+} from "@/lib/publicApis";
 
 const FILTERS: Array<{ id: AnimeFilter; label: string }> = [
   { id: "airing", label: "Airing Now" },
   { id: "popular", label: "Most Popular" },
   { id: "upcoming", label: "Upcoming" },
   { id: "top", label: "Top Rated" },
+  { id: "ghibli", label: "Studio Ghibli" },
 ];
 
 const WATCHLIST_KEY = "anime-watcher:watchlist";
@@ -54,6 +61,8 @@ export default function HomePage() {
 
   const [watchlist, setWatchlist] = useState<AnimeSummary[]>([]);
   const [watchedMap, setWatchedMap] = useState<Record<number, number[]>>({});
+  const [showSceneFinder, setShowSceneFinder] = useState(false);
+  const [quote, setQuote] = useState<AnimeQuote | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = useCallback((message: string) => {
@@ -80,6 +89,16 @@ export default function HomePage() {
       } catch {
         // Ignore malformed storage entries
       }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void fetchRandomAnimeQuote().then((q) => {
+      if (active && q) setQuote(q);
     });
     return () => {
       active = false;
@@ -153,7 +172,10 @@ export default function HomePage() {
     [showToast]
   );
 
-  const handleSelectAnime = async (anime: AnimeSummary) => {
+  const handleSelectAnime = async (
+    anime: AnimeSummary,
+    targetEpisodeNumber?: number
+  ) => {
     setSelectedAnime(anime);
     setEpisodes([]);
     setSelectedEpisode(null);
@@ -174,11 +196,15 @@ export default function HomePage() {
       setEpisodes(eps);
       setUsingFallbackEpisodes(json.usingFallbackEpisodes);
       if (eps.length > 0) {
-        setSelectedEpisode(eps[0]);
-        markWatched(activeAnime.mal_id, eps[0].mal_id);
+        const chosen =
+          (targetEpisodeNumber
+            ? eps.find((e) => e.mal_id === targetEpisodeNumber)
+            : undefined) ?? eps[0];
+        setSelectedEpisode(chosen);
+        markWatched(activeAnime.mal_id, chosen.mal_id);
         void resolveStream(
           activeAnime.mal_id,
-          eps[0].mal_id,
+          chosen.mal_id,
           audioMode,
           streamServer
         );
@@ -188,6 +214,36 @@ export default function HomePage() {
     } finally {
       setLoadingEpisodes(false);
     }
+  };
+
+  const handleWatchSceneMatch = (match: SceneMatch) => {
+    setShowSceneFinder(false);
+    const matchedAnime: AnimeSummary = {
+      mal_id: match.malId ?? match.anilistId,
+      anilist_id: match.anilistId,
+      has_mal_id: Boolean(match.malId),
+      source: "anilist",
+      title: match.title,
+      title_english: match.title,
+      synopsis: null,
+      score: null,
+      type: "TV",
+      episodes: match.episode,
+      aired_episodes: match.episode,
+      status: null,
+      year: null,
+      rating: null,
+      url: `https://anilist.co/anime/${match.anilistId}`,
+      images: {
+        jpg: {
+          image_url: match.previewImage ?? "",
+          large_image_url: match.previewImage ?? "",
+        },
+      },
+      genres: [],
+      studios: [],
+    };
+    void handleSelectAnime(matchedAnime, match.episode);
   };
 
   const markWatched = (animeId: number, epNum: number) => {
@@ -374,6 +430,18 @@ export default function HomePage() {
 
             <button
               type="button"
+              onClick={() => setShowSceneFinder((prev) => !prev)}
+              className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                showSceneFinder
+                  ? "border-orange-500 bg-orange-500/15 text-orange-300"
+                  : "border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-zinc-700"
+              }`}
+            >
+              Find Scene
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 setSelectedAnime(null);
                 setActiveFilter((f) =>
@@ -391,6 +459,14 @@ export default function HomePage() {
           </div>
         </div>
       </header>
+
+      {/* Trace.moe Scene Finder */}
+      {showSceneFinder && (
+        <SceneFinderPanel
+          onClose={() => setShowSceneFinder(false)}
+          onWatchMatch={handleWatchSceneMatch}
+        />
+      )}
 
       {/* Active Player Studio */}
       {selectedAnime && (
@@ -493,7 +569,7 @@ export default function HomePage() {
                     "Discover Anime"}
             </h2>
             <p className="mt-0.5 text-xs text-zinc-400">
-              Powered by AniList · Kitsu · Jikan · Sub & Dub ready
+              Powered by public-apis · AniList · Kitsu · Shikimori · Jikan · Studio Ghibli · Trace.moe
             </p>
           </div>
 
@@ -604,8 +680,47 @@ export default function HomePage() {
         )}
       </main>
 
+      {quote && (
+        <section className="mx-auto max-w-7xl px-4 pb-8 sm:px-6 lg:px-8">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800/80 bg-zinc-900/50 px-5 py-3.5 text-xs">
+            <p className="flex-1 text-zinc-300">
+              <span className="italic text-zinc-200">&ldquo;{quote.content}&rdquo;</span>
+              <span className="ml-2 text-zinc-400">
+                — {quote.character},{" "}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedAnime(null);
+                    setSearchInput(quote.anime);
+                    setActiveSearch(quote.anime);
+                    setPage(1);
+                    if (activeFilter === "watchlist" || activeFilter === "ghibli") {
+                      setActiveFilter("airing");
+                    }
+                  }}
+                  className="font-semibold text-orange-400 hover:underline"
+                >
+                  {quote.anime}
+                </button>
+              </span>
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                void fetchRandomAnimeQuote().then((q) => {
+                  if (q) setQuote(q);
+                });
+              }}
+              className="shrink-0 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] font-semibold text-zinc-300 hover:border-zinc-700"
+            >
+              Next Quote
+            </button>
+          </div>
+        </section>
+      )}
+
       <footer className="border-t border-zinc-900 py-6 text-center text-xs text-zinc-500">
-        ANIME WATCHER · Powered by AniList · Kitsu · Jikan · Sub & Dub Studio
+        ANIME WATCHER · public-apis: AniList · Kitsu · Shikimori · Jikan · Studio Ghibli · Trace.moe · AnimeChan · AniSkip
       </footer>
 
       {toast && (

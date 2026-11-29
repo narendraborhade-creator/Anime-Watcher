@@ -1,13 +1,24 @@
+import {
+  fetchShikimoriCatalog,
+  fetchStudioGhibliCatalog,
+  lookupMalIdViaShikimori,
+} from "./publicApis";
+
 export type AudioMode = "sub" | "dub";
 
-export type AnimeFilter = "airing" | "popular" | "upcoming" | "top";
+export type AnimeFilter =
+  | "airing"
+  | "popular"
+  | "upcoming"
+  | "top"
+  | "ghibli";
 
 export interface AnimeSummary {
   mal_id: number;
   anilist_id?: number;
   kitsu_id?: string;
   has_mal_id?: boolean;
-  source?: "anilist" | "kitsu" | "jikan";
+  source?: "anilist" | "kitsu" | "jikan" | "shikimori" | "ghibli";
   title: string;
   title_english: string | null;
   synopsis: string | null;
@@ -158,7 +169,10 @@ const KITSU_BASE = "https://kitsu.io/api/edge";
 const JIKAN_BASE = "https://api.jikan.moe/v4";
 const ZOKO_EMBED_BASE = "https://zokoanime.video/stream/mal";
 
-const JIKAN_FILTER_MAP: Record<AnimeFilter, Record<string, string | number>> = {
+const JIKAN_FILTER_MAP: Record<
+  Exclude<AnimeFilter, "ghibli">,
+  Record<string, string | number>
+> = {
   airing: { filter: "airing", limit: 24 },
   upcoming: { filter: "upcoming", limit: 24 },
   popular: { filter: "bypopularity", limit: 24 },
@@ -323,7 +337,7 @@ function mapKitsuItem(
 }
 
 async function fetchAniListCatalog(
-  filter: AnimeFilter,
+  filter: Exclude<AnimeFilter, "ghibli">,
   query: string,
   page: number
 ): Promise<{ data: AnimeSummary[]; hasNextPage: boolean }> {
@@ -392,7 +406,7 @@ async function fetchAniListCatalog(
 }
 
 async function fetchKitsuCatalog(
-  filter: AnimeFilter,
+  filter: Exclude<AnimeFilter, "ghibli">,
   query: string,
   page: number
 ): Promise<{ data: AnimeSummary[]; hasNextPage: boolean }> {
@@ -527,37 +541,49 @@ export function buildFallbackEpisodes(
 }
 
 /**
- * Fetches anime catalog using AniList GraphQL first, then Kitsu and Jikan as fallbacks.
+ * Fetches anime catalog using AniList GraphQL first, then Kitsu, Shikimori,
+ * and Jikan as fallbacks (or Studio Ghibli films directly for the Ghibli tab).
  */
 export async function fetchAnimeCatalog(
   filter: AnimeFilter,
   query: string,
   page: number
 ): Promise<{ data: AnimeSummary[]; hasNextPage: boolean }> {
+  if (filter === "ghibli" && !query.trim()) {
+    return fetchStudioGhibliCatalog();
+  }
+
+  const standardFilter: Exclude<AnimeFilter, "ghibli"> =
+    filter === "ghibli" ? "popular" : filter;
+
   try {
-    return await fetchAniListCatalog(filter, query, page);
+    return await fetchAniListCatalog(standardFilter, query, page);
   } catch {
     try {
-      return await fetchKitsuCatalog(filter, query, page);
+      return await fetchKitsuCatalog(standardFilter, query, page);
     } catch {
-      const trimmed = query.trim();
-      const payload = trimmed
-        ? await fetchJikan<JikanListResponse>("/anime", {
-            q: trimmed,
-            limit: 24,
-            page,
-            sfw: "true",
-            order_by: "popularity",
-          })
-        : await fetchJikan<JikanListResponse>("/top/anime", {
-            ...JIKAN_FILTER_MAP[filter],
-            page,
-          });
+      try {
+        return await fetchShikimoriCatalog(standardFilter, query, page);
+      } catch {
+        const trimmed = query.trim();
+        const payload = trimmed
+          ? await fetchJikan<JikanListResponse>("/anime", {
+              q: trimmed,
+              limit: 24,
+              page,
+              sfw: "true",
+              order_by: "popularity",
+            })
+          : await fetchJikan<JikanListResponse>("/top/anime", {
+              ...JIKAN_FILTER_MAP[standardFilter],
+              page,
+            });
 
-      return {
-        data: payload.data ?? [],
-        hasNextPage: Boolean(payload.pagination?.has_next_page),
-      };
+        return {
+          data: payload.data ?? [],
+          hasNextPage: Boolean(payload.pagination?.has_next_page),
+        };
+      }
     }
   }
 }
@@ -625,7 +651,26 @@ export async function fetchAnimeDetailAndEpisodes(
     }
   }
 
-  if (selected.source !== "kitsu") {
+  if (selected.source === "ghibli" && !selected.has_mal_id) {
+    const resolvedMal = await lookupMalIdViaShikimori(
+      selected.title_english || selected.title
+    );
+    if (resolvedMal) {
+      return {
+        anime: { ...selected, mal_id: resolvedMal, has_mal_id: true },
+        episodes: buildFallbackEpisodes(
+          selected.aired_episodes ?? selected.episodes
+        ),
+        usingFallbackEpisodes: true,
+      };
+    }
+  }
+
+  if (
+    selected.source !== "kitsu" &&
+    selected.source !== "ghibli" &&
+    selected.source !== "shikimori"
+  ) {
     try {
       const [detailResult, episodesResult] = await Promise.allSettled([
         fetchJikan<JikanAnimeDetailResponse>(`/anime/${selected.mal_id}/full`),
