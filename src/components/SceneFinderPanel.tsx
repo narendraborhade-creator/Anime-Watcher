@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { useState } from "react";
+import { HudBrackets, HudSectionLabel } from "@/components/HudPrimitives";
 import { SceneMatch, searchSceneByTraceMoe } from "@/lib/publicApis";
 
 interface SceneFinderPanelProps {
@@ -15,6 +16,9 @@ function formatTime(sec: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
+/**
+ * Optical frame-recognition HUD panel powered by Trace.moe.
+ */
 export function SceneFinderPanel({
   onClose,
   onWatchMatch,
@@ -66,22 +70,24 @@ export function SceneFinderPanel({
 
   return (
     <section className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 lg:px-8">
-      <div className="rounded-3xl border border-zinc-800 bg-zinc-900/75 p-5 shadow-2xl backdrop-blur">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="hud-panel relative p-5">
+        <HudBrackets tone="amber" />
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cyan-500/20 pb-3.5">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-orange-400">
-              Powered by Trace.moe · public-apis
-            </p>
-            <h2 className="text-base font-bold text-white">
-              Find Anime from a Screenshot
+            <HudSectionLabel code="OPTICAL.01" tone="amber">
+              TRACE.MOE // FRAME SCANNER
+            </HudSectionLabel>
+            <h2 className="mt-1 text-lg font-bold uppercase tracking-wider text-white">
+              Identify Anime from Screenshot
             </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs font-semibold text-zinc-300 hover:border-zinc-700"
+            className="hud-chamfer-sm border border-cyan-500/35 bg-[#05070f] px-3 py-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-cyan-200 transition hover:border-rose-400 hover:text-rose-300"
           >
-            Close
+            Close [X]
           </button>
         </div>
 
@@ -89,22 +95,32 @@ export function SceneFinderPanel({
           onSubmit={(e) => void handleUrlSearch(e)}
           className="mt-4 flex flex-col gap-3 sm:flex-row"
         >
-          <input
-            type="url"
-            value={imageUrl}
-            onChange={(e) => setImageUrl(e.target.value)}
-            placeholder="Paste anime screenshot image URL..."
-            className="flex-1 rounded-xl border border-zinc-800 bg-zinc-950 px-4 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-orange-500 focus:outline-none"
-          />
+          <div className="flex flex-1 items-center border border-cyan-500/30 bg-[#05070f] px-3 focus-within:border-amber-300">
+            <span
+              aria-hidden="true"
+              className="mr-2 font-mono text-xs font-bold text-amber-300"
+            >
+              &gt;_
+            </span>
+            <input
+              type="url"
+              value={imageUrl}
+              onChange={(e) => setImageUrl(e.target.value)}
+              placeholder="Paste anime screenshot image URL..."
+              className="w-full bg-transparent py-2 font-mono text-xs text-[#e6f9ff] placeholder:text-[#56708c] focus:outline-none"
+            />
+          </div>
+
           <button
             type="submit"
             disabled={searching}
-            className="rounded-xl bg-orange-500 px-4 py-2 text-xs font-bold text-white transition hover:bg-orange-400 disabled:opacity-50"
+            className="hud-chamfer-sm bg-amber-300 px-5 py-2 font-mono text-xs font-bold uppercase tracking-wider text-[#05070f] transition hover:bg-cyan-300 disabled:opacity-50"
           >
-            {searching ? "Searching..." : "Identify Scene"}
+            {searching ? "SCANNING..." : "Identify Frame"}
           </button>
-          <label className="cursor-pointer rounded-xl border border-zinc-700 bg-zinc-950 px-4 py-2 text-center text-xs font-semibold text-zinc-200 transition hover:border-orange-500/60">
-            Upload Image
+
+          <label className="hud-chamfer-sm cursor-pointer border border-dashed border-cyan-400/60 bg-[#05070f] px-4 py-2 text-center font-mono text-xs font-semibold uppercase tracking-wider text-cyan-300 transition hover:border-cyan-300 hover:bg-cyan-400/10">
+            Upload Capture
             <input
               type="file"
               accept="image/*"
@@ -115,7 +131,9 @@ export function SceneFinderPanel({
         </form>
 
         {error && (
-          <p className="mt-3 text-xs text-red-300">{error}</p>
+          <p className="mt-3 font-mono text-xs text-rose-300">
+            ERR_SCAN // {error}
+          </p>
         )}
 
         {matches.length > 0 && (
@@ -123,33 +141,34 @@ export function SceneFinderPanel({
             {matches.map((match, idx) => (
               <div
                 key={`${match.anilistId}-${match.episode}-${idx}`}
-                className="flex items-center gap-3 rounded-2xl border border-zinc-800 bg-zinc-950/70 p-3"
+                className="relative flex items-center gap-3 border border-cyan-500/30 bg-[#05070f]/90 p-3"
               >
+                <HudBrackets size="sm" tone="cyan" />
                 {match.previewImage && (
                   <Image
                     src={match.previewImage}
                     alt={match.title}
                     width={96}
                     height={64}
-                    className="h-16 w-24 shrink-0 rounded-lg object-cover"
+                    className="h-16 w-24 shrink-0 border border-cyan-500/30 object-cover"
                   />
                 )}
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-xs font-bold text-white">
+                  <p className="truncate text-xs font-bold uppercase tracking-wide text-white">
                     {match.title}
                   </p>
-                  <p className="mt-0.5 text-[11px] text-zinc-400">
-                    Ep {match.episode} · {formatTime(match.fromSeconds)} ·{" "}
-                    <span className="text-emerald-400">
-                      {match.similarity}% match
+                  <p className="mt-0.5 font-mono text-[11px] tabular-nums text-[#8aa8c4]">
+                    EP.{match.episode} · {formatTime(match.fromSeconds)} ·{" "}
+                    <span className="font-bold text-emerald-300">
+                      {match.similarity}% SYNC
                     </span>
                   </p>
                   <button
                     type="button"
                     onClick={() => onWatchMatch(match)}
-                    className="mt-2 rounded-lg bg-orange-500/20 px-2.5 py-1 text-[11px] font-semibold text-orange-300 ring-1 ring-orange-500/40 hover:bg-orange-500/30"
+                    className="hud-chamfer-sm mt-2 border border-cyan-400/50 bg-cyan-400/15 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-cyan-200 transition hover:bg-cyan-400 hover:text-[#05070f]"
                   >
-                    ▶ Watch Ep {match.episode}
+                    ▶ Jump Ep {match.episode}
                   </button>
                 </div>
               </div>

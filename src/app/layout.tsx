@@ -1,10 +1,25 @@
 import type { Metadata } from "next";
+import { JetBrains_Mono, Rajdhani } from "next/font/google";
 import "./globals.css";
 
+const rajdhani = Rajdhani({
+  subsets: ["latin"],
+  weight: ["500", "600", "700"],
+  variable: "--font-hud-sans",
+  display: "swap",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "700"],
+  variable: "--font-hud-mono",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: "ANIME WATCHER — Stream & Explore Sub/Dub Anime",
+  title: "ANIME // WATCHER — Cyber-HUD Sub & Dub Stream Deck",
   description:
-    "Modern Next.js anime discovery and episode player with Sub/Dub mode switching powered by built-in Jikan API routes.",
+    "Cyberpunk HUD anime discovery and episode streaming deck with Sub/Dub switching, Trace.moe optical frame scanner, and AniSkip telemetry.",
 };
 
 export default function RootLayout({
@@ -13,8 +28,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark">
-      <body className="min-h-screen bg-zinc-950 text-zinc-100 antialiased selection:bg-orange-500/30 selection:text-orange-200">
+    <html
+      lang="en"
+      className={`dark ${rajdhani.variable} ${jetbrainsMono.variable}`}
+    >
+      <body className="hud-grid-bg min-h-screen bg-[#05070f] font-sans text-[#e6f9ff] antialiased selection:bg-cyan-400/25 selection:text-cyan-200">
         {children}
       </body>
     </html>

@@ -1,9 +1,15 @@
 @import "tailwindcss";
 
+@theme inline {
+  --font-sans: var(--font-hud-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-hud-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
 @layer base {
   html {
     scroll-behavior: smooth;
     color-scheme: dark;
+    background-color: #05070f;
   }
 
   ::-webkit-scrollbar {
@@ -12,15 +18,120 @@
   }
 
   ::-webkit-scrollbar-track {
-    background: #09090b;
+    background: #05070f;
+    border-left: 1px solid rgba(5, 217, 232, 0.12);
   }
 
   ::-webkit-scrollbar-thumb {
-    background: #27272a;
-    border-radius: 9999px;
+    background: #162338;
+    border: 1px solid rgba(5, 217, 232, 0.35);
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: #f97316;
+    background: #05d9e8;
+    box-shadow: 0 0 10px rgba(5, 217, 232, 0.65);
+  }
+}
+
+@layer utilities {
+  .hud-grid-bg {
+    background-color: #05070f;
+    background-image:
+      radial-gradient(
+        circle at 15% 0%,
+        rgba(5, 217, 232, 0.09) 0%,
+        transparent 42%
+      ),
+      radial-gradient(
+        circle at 85% 12%,
+        rgba(255, 42, 109, 0.08) 0%,
+        transparent 38%
+      ),
+      linear-gradient(to right, rgba(5, 217, 232, 0.04) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(5, 217, 232, 0.04) 1px, transparent 1px);
+    background-size:
+      100% 100%,
+      100% 100%,
+      36px 36px,
+      36px 36px;
+    background-attachment: fixed;
+  }
+
+  .hud-panel {
+    background-color: rgba(10, 14, 23, 0.88);
+    border: 1px solid rgba(5, 217, 232, 0.24);
+    box-shadow:
+      0 0 0 1px rgba(5, 217, 232, 0.06) inset,
+      0 18px 40px -24px rgba(0, 0, 0, 0.9);
+  }
+
+  .hud-chamfer {
+    clip-path: polygon(
+      0 0,
+      calc(100% - 14px) 0,
+      100% 14px,
+      100% 100%,
+      14px 100%,
+      0 calc(100% - 14px)
+    );
+  }
+
+  .hud-chamfer-sm {
+    clip-path: polygon(
+      0 0,
+      calc(100% - 8px) 0,
+      100% 8px,
+      100% 100%,
+      8px 100%,
+      0 calc(100% - 8px)
+    );
+  }
+
+  .hud-scanlines {
+    background-image: repeating-linear-gradient(
+      0deg,
+      rgba(5, 217, 232, 0.04) 0px,
+      rgba(5, 217, 232, 0.04) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+  }
+
+  .hud-hazard-stripe {
+    background-image: repeating-linear-gradient(
+      -45deg,
+      rgba(249, 240, 2, 0.22) 0px,
+      rgba(249, 240, 2, 0.22) 6px,
+      transparent 6px,
+      transparent 12px
+    );
+  }
+
+  .hud-glow-cyan {
+    box-shadow:
+      0 0 10px rgba(5, 217, 232, 0.28),
+      0 0 24px rgba(5, 217, 232, 0.12);
+  }
+
+  .hud-glow-magenta {
+    box-shadow:
+      0 0 10px rgba(255, 42, 109, 0.32),
+      0 0 24px rgba(255, 42, 109, 0.14);
+  }
+
+  .cyber-glitch-text {
+    text-shadow:
+      -1px 0 rgba(255, 42, 109, 0.65),
+      1px 0 rgba(5, 217, 232, 0.75);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .cyber-glitch-text {
+    text-shadow: none;
   }
 }

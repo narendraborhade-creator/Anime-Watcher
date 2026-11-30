@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Hls from "hls.js";
+import { HudBrackets } from "@/components/HudPrimitives";
 import {
   AnimeSummary,
   AudioMode,
@@ -37,6 +38,10 @@ interface PlayerStudioProps {
   onToggleBookmark: (anime: AnimeSummary) => void;
 }
 
+/**
+ * Tactical Cyberpunk HUD stream deck with HLS/embed player, server-node switching,
+ * AniSkip OP/ED timecode markers, and searchable episode queue.
+ */
 export function PlayerStudio({
   anime,
   episodes,
@@ -214,34 +219,37 @@ export function PlayerStudio({
       id="watch-studio"
       className="mx-auto max-w-7xl px-4 pb-8 pt-6 sm:px-6 lg:px-8"
     >
-      <div className="overflow-hidden rounded-3xl border border-zinc-800 bg-zinc-900/60 shadow-2xl shadow-black/60 backdrop-blur">
-        {/* Top Control Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 bg-zinc-950/70 px-5 py-3.5">
+      <div className="hud-panel relative overflow-hidden">
+        <HudBrackets tone="cyan" />
+
+        {/* Top Deck Control Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cyan-500/25 bg-[#05070f]/90 px-5 py-3.5">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-200 transition hover:border-zinc-700 hover:bg-zinc-800"
+              className="hud-chamfer-sm border border-cyan-500/35 bg-[#0a0e17] px-3 py-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-cyan-200 transition hover:border-cyan-300 hover:text-white"
             >
-              ← Back to Browse
+              ← Return Grid
             </button>
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-orange-400">
-                Now Watching
+              <p className="flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-rose-400">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-500" />
+                DECK_ACTIVE // STREAM MONITOR
               </p>
-              <h2 className="line-clamp-1 text-sm font-bold text-white sm:text-base">
+              <h2 className="line-clamp-1 text-base font-bold uppercase tracking-wide text-white sm:text-lg">
                 {anime.title_english || anime.title}
                 {selectedEpisode
-                  ? ` — Ep ${selectedEpisode.mal_id}${selectedEpisode.title ? `: ${selectedEpisode.title}` : ""}`
+                  ? ` — EP.${String(selectedEpisode.mal_id).padStart(2, "0")}${selectedEpisode.title ? `: ${selectedEpisode.title}` : ""}`
                   : ""}
               </h2>
             </div>
           </div>
 
           {/* Sub / Dub Switcher + Trailer + Watchlist */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 font-mono">
             <div
-              className="inline-flex rounded-xl border border-zinc-800 bg-zinc-950 p-1"
+              className="inline-flex border border-cyan-500/30 bg-[#0a0e17] p-0.5"
               role="group"
               aria-label="Audio Mode"
             >
@@ -250,10 +258,12 @@ export function PlayerStudio({
                   key={mode}
                   type="button"
                   onClick={() => onChangeAudioMode(mode)}
-                  className={`rounded-lg px-3 py-1 text-xs font-bold uppercase tracking-wide transition ${
+                  className={`px-3 py-1 text-[11px] font-bold uppercase tracking-wider transition ${
                     audioMode === mode
-                      ? "bg-orange-500 text-white shadow shadow-orange-500/30"
-                      : "text-zinc-400 hover:text-zinc-200"
+                      ? mode === "sub"
+                        ? "bg-cyan-400 text-[#05070f]"
+                        : "bg-rose-500 text-white"
+                      : "text-[#8aa8c4] hover:text-white"
                   }`}
                 >
                   {mode === "sub" ? "SUB · JP" : "DUB · EN"}
@@ -267,35 +277,39 @@ export function PlayerStudio({
                 onClick={() =>
                   setViewTab((t) => (t === "episode" ? "trailer" : "episode"))
                 }
-                className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                className={`hud-chamfer-sm border px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition ${
                   viewTab === "trailer"
-                    ? "border-orange-500/60 bg-orange-500/15 text-orange-300"
-                    : "border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700"
+                    ? "border-amber-300 bg-amber-300/15 text-amber-300"
+                    : "border-cyan-500/30 bg-[#0a0e17] text-cyan-200 hover:border-cyan-400"
                 }`}
               >
-                {viewTab === "trailer" ? "Episode Player" : "Official Trailer"}
+                {viewTab === "trailer" ? "Episode Deck" : "Trailer Feed"}
               </button>
             )}
 
             <button
               type="button"
               onClick={() => onToggleBookmark(anime)}
-              className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+              className={`hud-chamfer-sm border px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition ${
                 isBookmarked
-                  ? "border-orange-500/50 bg-orange-500/15 text-orange-300"
-                  : "border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700"
+                  ? "border-rose-500/60 bg-rose-500/20 text-rose-300"
+                  : "border-cyan-500/30 bg-[#0a0e17] text-cyan-200 hover:border-cyan-400"
               }`}
             >
-              {isBookmarked ? "✓ In Watchlist" : "+ Watchlist"}
+              {isBookmarked ? "✓ In Queue" : "+ Queue"}
             </button>
           </div>
         </div>
 
         {/* Main Studio Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12">
-          {/* Left: Video Player + Metadata */}
-          <div className="flex flex-col border-b border-zinc-800 lg:col-span-8 lg:border-b-0 lg:border-r">
+          {/* Left: Video Player + Telemetry + Dossier */}
+          <div className="flex flex-col border-b border-cyan-500/25 lg:col-span-8 lg:border-b-0 lg:border-r">
             <div className="relative aspect-video w-full bg-black">
+              <div className="pointer-events-none absolute inset-2 z-10">
+                <HudBrackets size="sm" tone="amber" />
+              </div>
+
               {viewTab === "trailer" && anime.trailer?.embed_url ? (
                 <iframe
                   src={anime.trailer.embed_url}
@@ -305,10 +319,10 @@ export function PlayerStudio({
                   allowFullScreen
                 />
               ) : loadingStream ? (
-                <div className="flex h-full flex-col items-center justify-center gap-3 text-zinc-400">
-                  <div className="h-9 w-9 animate-spin rounded-full border-2 border-zinc-700 border-t-orange-500" />
-                  <p className="text-sm">
-                    Resolving {audioMode.toUpperCase()} episode stream...
+                <div className="flex h-full flex-col items-center justify-center gap-3 font-mono text-cyan-200">
+                  <div className="h-10 w-10 animate-spin rounded-full border-2 border-cyan-500/25 border-t-cyan-400 shadow-[0_0_16px_rgba(5,217,232,0.45)]" />
+                  <p className="text-xs uppercase tracking-[0.18em]">
+                    RESOLVING {audioMode.toUpperCase()} STREAM NODE...
                   </p>
                 </div>
               ) : streamSource && selectedEpisode ? (
@@ -329,7 +343,10 @@ export function PlayerStudio({
                       playsInline
                       className="h-full w-full"
                       onError={(e) => {
-                        if (!hlsRef.current && e.currentTarget.getAttribute("src")) {
+                        if (
+                          !hlsRef.current &&
+                          e.currentTarget.getAttribute("src")
+                        ) {
                           setPlayerError(
                             "Video playback failed. The stream source may be unavailable."
                           );
@@ -337,11 +354,17 @@ export function PlayerStudio({
                       }}
                     />
                     {playerError && (
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/80">
-                        <div className="rounded-xl bg-zinc-900 border border-red-500/40 p-6 text-center max-w-sm">
-                          <p className="text-sm text-red-300 font-medium">{playerError}</p>
-                          <p className="text-xs text-zinc-500 mt-2">
-                            Try switching between Sub/Dub or selecting a different episode.
+                      <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#05070f]/90 p-4">
+                        <div className="hud-panel relative max-w-sm border-rose-500/60 p-6 text-center">
+                          <HudBrackets size="sm" tone="magenta" />
+                          <p className="font-mono text-xs font-bold uppercase tracking-widest text-rose-400">
+                            SIGNAL_LOST
+                          </p>
+                          <p className="mt-2 text-sm font-medium text-rose-200">
+                            {playerError}
+                          </p>
+                          <p className="mt-2 font-mono text-[11px] text-[#6d8ba8]">
+                            Try switching Sub/Dub, changing server node, or picking another episode.
                           </p>
                         </div>
                       </div>
@@ -349,47 +372,47 @@ export function PlayerStudio({
                   </>
                 )
               ) : (
-                <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-zinc-400">
-                  <span className="flex h-14 w-14 items-center justify-center rounded-full bg-orange-500/15 text-2xl text-orange-400 ring-1 ring-orange-500/30">
+                <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+                  <span className="hud-chamfer-sm flex h-14 w-14 items-center justify-center border border-cyan-400/50 bg-cyan-400/10 font-mono text-2xl text-cyan-300 shadow-[0_0_18px_rgba(5,217,232,0.25)]">
                     ▶
                   </span>
-                  <p className="text-sm font-medium text-zinc-200">
-                    Select an episode from the list to start watching
+                  <p className="font-mono text-xs font-bold uppercase tracking-widest text-cyan-200">
+                    STANDBY // SELECT AN EPISODE TO INITIALIZE STREAM
                   </p>
-                  <p className="text-xs text-zinc-500">
-                    Switch between SUB and DUB anytime using the toggle above.
+                  <p className="font-mono text-[11px] text-[#6d8ba8]">
+                    Toggle SUB · JP or DUB · EN anytime from the top deck bar.
                   </p>
                 </div>
               )}
             </div>
 
-            {/* Stream Status & Episode Navigation */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800 bg-zinc-950/60 px-5 py-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
+            {/* Stream Telemetry & Episode Navigation */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-cyan-500/25 bg-[#05070f]/85 px-5 py-3 font-mono">
+              <div className="flex flex-wrap items-center gap-2 text-[11px]">
                 <span
-                  className={`rounded-full px-2.5 py-0.5 font-semibold ${
+                  className={`border px-2.5 py-0.5 font-bold uppercase tracking-wider ${
                     audioMode === "dub" && streamSource?.dubAvailable === false
-                      ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30"
-                      : "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
+                      ? "border-amber-300/50 bg-amber-300/15 text-amber-300"
+                      : "border-emerald-400/50 bg-emerald-500/15 text-emerald-300"
                   }`}
                 >
                   {streamSource?.provider === "custom-stream-api"
-                    ? "Custom Stream API"
+                    ? "CUSTOM_API"
                     : streamSource?.provider === "hianime-mesh"
-                      ? `ani-cli · ${streamSource.serverName}`
-                      : streamSource?.serverName || "HD Anime Stream"}
+                      ? `ANI-CLI · ${streamSource.serverName}`
+                      : streamSource?.serverName || "HD_STREAM"}
                 </span>
-                <span className="text-zinc-400">
+                <span className="text-[#8aa8c4]">
                   {streamSource
                     ? streamSource.subtitleLabel
-                    : `Audio preference: ${audioMode.toUpperCase()}`}
+                    : `CH: ${audioMode.toUpperCase()}`}
                 </span>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 {streamSource && streamSource.servers.length > 0 && (
                   <div
-                    className="inline-flex flex-wrap rounded-lg border border-zinc-800 bg-zinc-900 p-0.5"
+                    className="inline-flex flex-wrap border border-cyan-500/25 bg-[#0a0e17] p-0.5"
                     role="group"
                     aria-label="Stream Server"
                   >
@@ -402,10 +425,10 @@ export function PlayerStudio({
                           key={srv.id}
                           type="button"
                           onClick={() => onChangeStreamServer(srv.id)}
-                          className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                          className={`px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider transition ${
                             active
-                              ? "bg-orange-500/20 text-orange-300 ring-1 ring-orange-500/40"
-                              : "text-zinc-400 hover:text-zinc-200"
+                              ? "bg-cyan-400/20 text-cyan-200 ring-1 ring-cyan-400/60"
+                              : "text-[#6d8ba8] hover:text-cyan-200"
                           }`}
                         >
                           {srv.name}
@@ -419,7 +442,7 @@ export function PlayerStudio({
                   type="button"
                   disabled={!prevEpisode}
                   onClick={() => prevEpisode && onSelectEpisode(prevEpisode)}
-                  className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1 text-xs font-medium text-zinc-200 transition hover:border-zinc-700 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="hud-chamfer-sm border border-cyan-500/30 bg-[#0a0e17] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-cyan-200 transition hover:border-cyan-400 disabled:cursor-not-allowed disabled:opacity-35"
                 >
                   ← Prev Ep
                 </button>
@@ -427,7 +450,7 @@ export function PlayerStudio({
                   type="button"
                   disabled={!nextEpisode}
                   onClick={() => nextEpisode && onSelectEpisode(nextEpisode)}
-                  className="rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-1 text-xs font-medium text-zinc-200 transition hover:border-zinc-700 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="hud-chamfer-sm border border-cyan-500/30 bg-[#0a0e17] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-cyan-200 transition hover:border-cyan-400 disabled:cursor-not-allowed disabled:opacity-35"
                 >
                   Next Ep →
                 </button>
@@ -435,19 +458,19 @@ export function PlayerStudio({
             </div>
 
             {(streamSource?.message || skipTimes) && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/70 bg-zinc-950/40 px-5 py-2 text-xs text-zinc-400">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-cyan-500/15 bg-[#05070f]/60 px-5 py-2 font-mono text-[11px] text-[#8aa8c4]">
                 <span>{streamSource?.message}</span>
                 {skipTimes && (
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-2 text-[10px] uppercase tracking-wider">
                     {skipTimes.op && (
-                      <span className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-zinc-300">
-                        Intro (OP): {formatClock(skipTimes.op.start)}–
+                      <span className="border border-amber-300/35 bg-amber-300/10 px-2 py-0.5 tabular-nums text-amber-300">
+                        OP // {formatClock(skipTimes.op.start)}–
                         {formatClock(skipTimes.op.end)}
                       </span>
                     )}
                     {skipTimes.ed && (
-                      <span className="rounded-md border border-zinc-800 bg-zinc-900 px-2 py-0.5 text-zinc-300">
-                        Outro (ED): {formatClock(skipTimes.ed.start)}–
+                      <span className="border border-cyan-400/35 bg-cyan-400/10 px-2 py-0.5 tabular-nums text-cyan-300">
+                        ED // {formatClock(skipTimes.ed.start)}–
                         {formatClock(skipTimes.ed.end)}
                       </span>
                     )}
@@ -456,28 +479,28 @@ export function PlayerStudio({
               </div>
             )}
 
-            {/* Series Info */}
-            <div className="space-y-3 p-5">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
+            {/* Series Dossier */}
+            <div className="space-y-3 bg-[#0a0e17]/75 p-5">
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
                 {anime.score && (
-                  <span className="rounded-md bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-300">
+                  <span className="border border-amber-300/45 bg-amber-300/15 px-2 py-0.5 font-bold tabular-nums text-amber-300">
                     ★ {anime.score.toFixed(1)}
                   </span>
                 )}
                 {anime.year && (
-                  <span className="rounded-md bg-zinc-800 px-2 py-0.5 text-zinc-300">
+                  <span className="border border-cyan-500/25 bg-[#05070f] px-2 py-0.5 tabular-nums text-cyan-200">
                     {anime.year}
                   </span>
                 )}
                 {anime.status && (
-                  <span className="rounded-md bg-zinc-800 px-2 py-0.5 text-zinc-300">
+                  <span className="border border-cyan-500/25 bg-[#05070f] px-2 py-0.5 text-cyan-200">
                     {anime.status}
                   </span>
                 )}
                 {anime.studios?.slice(0, 2).map((studio) => (
                   <span
                     key={studio.mal_id}
-                    className="rounded-md bg-zinc-800 px-2 py-0.5 text-zinc-300"
+                    className="border border-cyan-500/25 bg-[#05070f] px-2 py-0.5 text-[#9bb8d3]"
                   >
                     {studio.name}
                   </span>
@@ -485,7 +508,7 @@ export function PlayerStudio({
                 {anime.genres?.slice(0, 4).map((genre) => (
                   <span
                     key={genre.mal_id}
-                    className="rounded-md border border-zinc-800 px-2 py-0.5 text-zinc-400"
+                    className="border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-rose-200"
                   >
                     {genre.name}
                   </span>
@@ -493,44 +516,52 @@ export function PlayerStudio({
               </div>
 
               {anime.synopsis && (
-                <p className="line-clamp-4 text-sm leading-relaxed text-zinc-300">
+                <p className="line-clamp-4 text-sm leading-relaxed text-[#9bb8d3]">
                   {anime.synopsis}
                 </p>
               )}
             </div>
           </div>
 
-          {/* Right: Episode Selector */}
-          <aside className="flex max-h-[620px] flex-col lg:col-span-4">
-            <div className="border-b border-zinc-800 bg-zinc-950/50 p-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-white">
-                  Episodes ({episodes.length})
+          {/* Right: Episode Queue */}
+          <aside className="flex max-h-[620px] flex-col bg-[#070b14] lg:col-span-4">
+            <div className="border-b border-cyan-500/25 bg-[#05070f]/80 p-4">
+              <div className="flex items-center justify-between gap-2 font-mono">
+                <h3 className="text-xs font-bold uppercase tracking-[0.18em] text-cyan-300">
+                  EPISODE_QUEUE ({episodes.length})
                 </h3>
                 {usingFallbackEpisodes && (
-                  <span className="rounded bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-zinc-400">
-                    Generated list
+                  <span className="border border-amber-300/40 bg-amber-300/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-300">
+                    GENERATED
                   </span>
                 )}
               </div>
-              <input
-                type="search"
-                value={episodeFilter}
-                onChange={(e) => setEpisodeFilter(e.target.value)}
-                placeholder="Filter episodes by number or title..."
-                className="mt-3 w-full rounded-xl border border-zinc-800 bg-zinc-900 px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-orange-500 focus:outline-none"
-              />
+              <div className="mt-3 flex items-center border border-cyan-500/30 bg-[#0a0e17] px-2.5 focus-within:border-cyan-400">
+                <span
+                  aria-hidden="true"
+                  className="mr-2 font-mono text-xs font-bold text-cyan-400/80"
+                >
+                  &gt;_
+                </span>
+                <input
+                  type="search"
+                  value={episodeFilter}
+                  onChange={(e) => setEpisodeFilter(e.target.value)}
+                  placeholder="Filter episode # or title..."
+                  className="w-full bg-transparent py-2 font-mono text-xs text-[#e6f9ff] placeholder:text-[#56708c] focus:outline-none"
+                />
+              </div>
             </div>
 
-            <div className="flex-1 divide-y divide-zinc-800/70 overflow-y-auto">
+            <div className="flex-1 divide-y divide-cyan-500/15 overflow-y-auto">
               {loadingEpisodes ? (
-                <div className="flex flex-col items-center justify-center gap-2 py-12 text-xs text-zinc-400">
-                  <div className="h-6 w-6 animate-spin rounded-full border-2 border-zinc-700 border-t-orange-500" />
-                  Loading episode catalog...
+                <div className="flex flex-col items-center justify-center gap-2 py-12 font-mono text-xs text-cyan-300">
+                  <div className="h-6 w-6 animate-spin rounded-full border-2 border-cyan-500/25 border-t-cyan-400" />
+                  INDEXING EPISODES...
                 </div>
               ) : filteredEpisodes.length === 0 ? (
-                <div className="p-6 text-center text-xs text-zinc-500">
-                  No matching episodes found.
+                <div className="p-6 text-center font-mono text-xs text-[#6d8ba8]">
+                  NO MATCHING EPISODES FOUND.
                 </div>
               ) : (
                 filteredEpisodes.map((ep) => {
@@ -546,43 +577,49 @@ export function PlayerStudio({
                       }}
                       className={`flex w-full items-center gap-3 px-4 py-3 text-left transition ${
                         isActive
-                          ? "border-l-2 border-orange-500 bg-orange-500/15"
-                          : "hover:bg-zinc-800/50"
+                          ? "border-l-2 border-cyan-400 bg-cyan-400/12"
+                          : "hover:bg-cyan-500/5"
                       }`}
                     >
                       <span
-                        className={`flex h-8 w-10 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${
+                        className={`hud-chamfer-sm flex h-8 w-10 shrink-0 items-center justify-center font-mono text-xs font-bold tabular-nums ${
                           isActive
-                            ? "bg-orange-500 text-white"
+                            ? "bg-cyan-400 text-[#05070f]"
                             : isWatched
-                              ? "bg-zinc-800 text-emerald-400"
-                              : "bg-zinc-800/90 text-zinc-300"
+                              ? "border border-emerald-400/40 bg-emerald-500/15 text-emerald-300"
+                              : "border border-cyan-500/25 bg-[#05070f] text-cyan-200"
                         }`}
                       >
-                        {ep.mal_id}
+                        {String(ep.mal_id).padStart(2, "0")}
                       </span>
                       <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-semibold text-zinc-100">
+                        <p className="truncate text-xs font-semibold tracking-wide text-[#e6f9ff]">
                           {ep.title || ep.title_romanji || `Episode ${ep.mal_id}`}
                         </p>
-                        <div className="mt-0.5 flex items-center gap-2 text-[11px] text-zinc-500">
+                        <div className="mt-0.5 flex items-center gap-2 font-mono text-[10px] uppercase text-[#6d8ba8]">
                           <span>{audioMode.toUpperCase()}</span>
                           {ep.filler && (
-                            <span className="rounded bg-amber-500/15 px-1.5 text-amber-300">
+                            <span className="border border-amber-300/40 bg-amber-300/10 px-1.5 text-amber-300">
                               Filler
                             </span>
                           )}
                           {ep.recap && (
-                            <span className="rounded bg-zinc-800 px-1.5 text-zinc-400">
+                            <span className="border border-cyan-500/25 bg-[#05070f] px-1.5 text-[#8aa8c4]">
                               Recap
                             </span>
                           )}
                           {isWatched && !isActive && (
-                            <span className="text-emerald-400">Watched</span>
+                            <span className="text-emerald-400">CLEARED</span>
                           )}
                         </div>
                       </div>
-                      <span className="text-xs text-zinc-500">▶</span>
+                      <span
+                        className={`font-mono text-xs ${
+                          isActive ? "text-cyan-300" : "text-[#56708c]"
+                        }`}
+                      >
+                        ▶
+                      </span>
                     </button>
                   );
                 })

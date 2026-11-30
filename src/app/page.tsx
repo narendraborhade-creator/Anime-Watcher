@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimeCard } from "@/components/AnimeCard";
+import { HudBrackets, HudSectionLabel } from "@/components/HudPrimitives";
 import { PlayerStudio } from "@/components/PlayerStudio";
 import { SceneFinderPanel } from "@/components/SceneFinderPanel";
 import {
@@ -23,20 +24,20 @@ import {
   SceneMatch,
 } from "@/lib/publicApis";
 
-const FILTERS: Array<{ id: AnimeFilter; label: string }> = [
-  { id: "airing", label: "Airing Now" },
-  { id: "popular", label: "Most Popular" },
-  { id: "upcoming", label: "Upcoming" },
-  { id: "top", label: "Top Rated" },
-  { id: "ghibli", label: "Studio Ghibli" },
+const FILTERS: Array<{ id: AnimeFilter; label: string; code: string }> = [
+  { id: "airing", label: "Airing Now", code: "01" },
+  { id: "popular", label: "Most Popular", code: "02" },
+  { id: "upcoming", label: "Upcoming", code: "03" },
+  { id: "top", label: "Top Rated", code: "04" },
+  { id: "ghibli", label: "Studio Ghibli", code: "05" },
 ];
 
 const SEARCH_SOURCES: Array<{ id: SearchSource; label: string }> = [
-  { id: "all", label: "All Servers" },
-  { id: "hianime", label: "HiAnime (ani-cli)" },
-  { id: "anilist", label: "AniList" },
-  { id: "kitsu", label: "Kitsu" },
-  { id: "jikan", label: "Jikan (MAL)" },
+  { id: "all", label: "ALL NODES" },
+  { id: "hianime", label: "HIANIME (ANI-CLI)" },
+  { id: "anilist", label: "ANILIST" },
+  { id: "kitsu", label: "KITSU" },
+  { id: "jikan", label: "JIKAN (MAL)" },
 ];
 
 const WATCHLIST_KEY = "anime-watcher:watchlist";
@@ -202,6 +203,20 @@ export default function HomePage() {
     [showToast]
   );
 
+  const markWatched = (animeId: number, epNum: number) => {
+    setWatchedMap((prev) => {
+      const existing = prev[animeId] ?? [];
+      if (existing.includes(epNum)) return prev;
+      const updated = { ...prev, [animeId]: [...existing, epNum] };
+      try {
+        localStorage.setItem(WATCHED_KEY, JSON.stringify(updated));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return updated;
+    });
+  };
+
   const handleSelectAnime = async (
     anime: AnimeSummary,
     targetEpisodeNumber?: number
@@ -272,20 +287,6 @@ export default function HomePage() {
     void handleSelectAnime(matchedAnime, match.episode);
   };
 
-  const markWatched = (animeId: number, epNum: number) => {
-    setWatchedMap((prev) => {
-      const existing = prev[animeId] ?? [];
-      if (existing.includes(epNum)) return prev;
-      const updated = { ...prev, [animeId]: [...existing, epNum] };
-      try {
-        localStorage.setItem(WATCHED_KEY, JSON.stringify(updated));
-      } catch {
-        // Ignore storage quota errors
-      }
-      return updated;
-    });
-  };
-
   const handleSelectEpisode = (ep: EpisodeItem) => {
     if (!selectedAnime) return;
     setSelectedEpisode(ep);
@@ -296,7 +297,7 @@ export default function HomePage() {
   const handleChangeAudioMode = (nextMode: AudioMode) => {
     setAudioMode(nextMode);
     setStreamServer("");
-    showToast(`Switched audio mode to ${nextMode.toUpperCase()}`);
+    showToast(`AUDIO CHANNEL >> ${nextMode.toUpperCase()}`);
     if (selectedAnime && selectedEpisode) {
       void resolveStream(selectedAnime, selectedEpisode, nextMode);
     }
@@ -306,7 +307,7 @@ export default function HomePage() {
     setStreamServer(nextServer);
     const label =
       streamSource?.servers.find((s) => s.id === nextServer)?.name ?? nextServer;
-    showToast(`Switched to server: ${label}`);
+    showToast(`STREAM NODE >> ${label}`);
     if (selectedAnime && selectedEpisode) {
       void resolveStream(selectedAnime, selectedEpisode, audioMode, nextServer);
     }
@@ -325,8 +326,8 @@ export default function HomePage() {
       }
       showToast(
         exists
-          ? `Removed "${anime.title}" from Watchlist`
-          : `Saved "${anime.title}" to Watchlist`
+          ? `QUEUE // REMOVED "${anime.title}"`
+          : `QUEUE // SAVED "${anime.title}"`
       );
       return next;
     });
@@ -359,11 +360,14 @@ export default function HomePage() {
     [watchlist]
   );
 
+  const activeSourceLabel =
+    SEARCH_SOURCES.find((src) => src.id === searchSource)?.label ?? "ALL NODES";
+
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100">
-      {/* Header */}
-      <header className="sticky top-0 z-40 border-b border-zinc-800/80 bg-zinc-950/85 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6 lg:px-8">
+    <div className="min-h-screen text-[#e6f9ff]">
+      {/* Tactical HUD Header */}
+      <header className="sticky top-0 z-40 border-b border-cyan-500/30 bg-[#05070f]/92 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
           <button
             type="button"
             onClick={() => {
@@ -373,24 +377,25 @@ export default function HomePage() {
               setActiveFilter("airing");
               setPage(1);
             }}
-            className="flex items-center gap-2.5 text-left"
+            className="group flex items-center gap-3 text-left"
           >
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-orange-500 to-amber-500 text-sm font-black text-white shadow-lg shadow-orange-500/25">
+            <span className="hud-chamfer-sm relative flex h-10 w-10 items-center justify-center border border-cyan-400/70 bg-gradient-to-br from-cyan-500/25 via-[#0a0e17] to-rose-500/25 font-mono text-sm font-black text-cyan-300 shadow-[0_0_14px_rgba(5,217,232,0.3)] transition group-hover:border-cyan-300">
               ▶
             </span>
             <div>
-              <span className="block text-sm font-black tracking-wider text-white">
-                ANIME WATCHER
+              <span className="cyber-glitch-text block text-base font-bold uppercase tracking-[0.16em] text-white">
+                ANIME // WATCHER
               </span>
-              <span className="block text-[10px] font-medium uppercase tracking-widest text-zinc-400">
-                Sub & Dub Studio
+              <span className="flex items-center gap-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.2em] text-cyan-300/80">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                HUD.DECK // SUB &amp; DUB
               </span>
             </div>
           </button>
 
           <form
             onSubmit={handleSearchSubmit}
-            className="order-3 flex w-full min-w-0 items-center overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/90 focus-within:border-orange-500 lg:order-none lg:max-w-lg lg:flex-1"
+            className="order-3 flex w-full min-w-0 items-center border border-cyan-500/30 bg-[#0a0e17]/95 focus-within:border-cyan-400 focus-within:shadow-[0_0_14px_rgba(5,217,232,0.22)] lg:order-none lg:max-w-lg lg:flex-1"
           >
             <select
               aria-label="Search Server"
@@ -399,7 +404,7 @@ export default function HomePage() {
                 setSearchSource(e.target.value as SearchSource);
                 setPage(1);
               }}
-              className="border-r border-zinc-800 bg-zinc-950/90 px-2.5 py-2 text-xs font-semibold text-zinc-300 focus:outline-none"
+              className="border-r border-cyan-500/25 bg-[#05070f] px-2.5 py-2 font-mono text-[11px] font-semibold uppercase tracking-wider text-cyan-200 focus:outline-none"
             >
               {SEARCH_SOURCES.map((src) => (
                 <option key={src.id} value={src.id}>
@@ -407,12 +412,18 @@ export default function HomePage() {
                 </option>
               ))}
             </select>
+            <span
+              aria-hidden="true"
+              className="pl-2.5 font-mono text-xs font-bold text-cyan-400/80"
+            >
+              &gt;_
+            </span>
             <input
               type="search"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search anime across HiAnime, AniList, Kitsu, MAL..."
-              className="w-full bg-transparent px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+              placeholder="Query title across HiAnime, AniList, Kitsu, MAL..."
+              className="w-full bg-transparent px-2.5 py-2 font-mono text-xs text-[#e6f9ff] placeholder:text-[#56708c] focus:outline-none"
             />
             {activeSearch && (
               <button
@@ -422,30 +433,36 @@ export default function HomePage() {
                   setActiveSearch("");
                   setPage(1);
                 }}
-                className="px-2.5 text-xs text-zinc-400 hover:text-zinc-200"
+                className="px-2 font-mono text-[10px] uppercase tracking-wider text-rose-400 hover:text-rose-300"
               >
-                Clear
+                CLR
               </button>
             )}
             <button
               type="submit"
-              className="bg-orange-500 px-4 py-2 text-xs font-bold uppercase tracking-wide text-white transition hover:bg-orange-400"
+              className="hud-chamfer-sm mr-1 bg-cyan-400 px-3.5 py-1.5 font-mono text-[11px] font-bold uppercase tracking-widest text-[#05070f] transition hover:bg-cyan-300"
             >
-              Search
+              SCAN
             </button>
           </form>
 
-          <div className="flex items-center gap-2">
-            <div className="inline-flex rounded-xl border border-zinc-800 bg-zinc-900 p-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              className="inline-flex border border-cyan-500/30 bg-[#0a0e17] p-0.5 font-mono"
+              role="group"
+              aria-label="Global Audio Mode"
+            >
               {(["sub", "dub"] as const).map((mode) => (
                 <button
                   key={mode}
                   type="button"
                   onClick={() => handleChangeAudioMode(mode)}
-                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold uppercase transition ${
+                  className={`px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider transition ${
                     audioMode === mode
-                      ? "bg-orange-500 text-white"
-                      : "text-zinc-400 hover:text-zinc-200"
+                      ? mode === "sub"
+                        ? "bg-cyan-400 text-[#05070f]"
+                        : "bg-rose-500 text-white"
+                      : "text-[#8aa8c4] hover:text-white"
                   }`}
                 >
                   {mode}
@@ -456,13 +473,13 @@ export default function HomePage() {
             <button
               type="button"
               onClick={() => setShowSceneFinder((prev) => !prev)}
-              className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+              className={`hud-chamfer-sm border px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider transition ${
                 showSceneFinder
-                  ? "border-orange-500 bg-orange-500/15 text-orange-300"
-                  : "border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-zinc-700"
+                  ? "border-amber-300 bg-amber-300/15 text-amber-300 shadow-[0_0_12px_rgba(249,240,2,0.2)]"
+                  : "border-cyan-500/30 bg-[#0a0e17] text-cyan-200 hover:border-cyan-400"
               }`}
             >
-              Find Scene
+              + Find Scene
             </button>
 
             <button
@@ -473,19 +490,50 @@ export default function HomePage() {
                   f === "watchlist" ? "airing" : "watchlist"
                 );
               }}
-              className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+              className={`hud-chamfer-sm border px-3 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider transition ${
                 activeFilter === "watchlist"
-                  ? "border-orange-500 bg-orange-500/15 text-orange-300"
-                  : "border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-zinc-700"
+                  ? "border-rose-500 bg-rose-500/20 text-rose-300 shadow-[0_0_12px_rgba(255,42,109,0.25)]"
+                  : "border-cyan-500/30 bg-[#0a0e17] text-cyan-200 hover:border-cyan-400"
               }`}
             >
-              Watchlist ({watchlist.length})
+              Queue [{watchlist.length}]
             </button>
+          </div>
+        </div>
+
+        {/* Sub-Header Telemetry Strip */}
+        <div className="hidden border-t border-cyan-500/15 bg-[#05070f]/80 px-4 py-1 font-mono text-[10px] uppercase tracking-[0.2em] text-[#6d8ba8] sm:block sm:px-6 lg:px-8">
+          <div className="mx-auto flex max-w-7xl items-center justify-between">
+            <span>
+              SECTOR //{" "}
+              <strong className="text-cyan-300">
+                {activeFilter.toUpperCase()}
+              </strong>
+              {activeSearch ? ` · QUERY "${activeSearch}"` : ""}
+            </span>
+            <span className="flex items-center gap-4">
+              <span>
+                NODE: <strong className="text-cyan-200">{activeSourceLabel}</strong>
+              </span>
+              <span>
+                CH:{" "}
+                <strong
+                  className={
+                    audioMode === "sub" ? "text-cyan-300" : "text-rose-400"
+                  }
+                >
+                  {audioMode.toUpperCase()}
+                </strong>
+              </span>
+              <span>
+                SAVED: <strong className="text-amber-300">{watchlist.length}</strong>
+              </span>
+            </span>
           </div>
         </div>
       </header>
 
-      {/* Trace.moe Scene Finder */}
+      {/* Trace.moe Optical Scene Finder */}
       {showSceneFinder && (
         <SceneFinderPanel
           onClose={() => setShowSceneFinder(false)}
@@ -515,65 +563,85 @@ export default function HomePage() {
         />
       )}
 
-      {/* Featured Spotlight */}
+      {/* Featured Cyber-HUD Spotlight */}
       {featuredAnime && (
         <section className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 lg:px-8">
-          <div className="relative overflow-hidden rounded-3xl border border-zinc-800 bg-gradient-to-r from-zinc-900 via-zinc-900/95 to-orange-950/30 p-6 sm:p-8">
-            <div className="grid items-center gap-6 md:grid-cols-12">
+          <div className="hud-panel relative overflow-hidden p-6 sm:p-8">
+            <HudBrackets tone="cyan" />
+            <div
+              aria-hidden="true"
+              className="hud-scanlines pointer-events-none absolute inset-0 opacity-45"
+            />
+            <div
+              aria-hidden="true"
+              className="hud-hazard-stripe pointer-events-none absolute left-0 top-0 h-1.5 w-full opacity-80"
+            />
+
+            <div className="relative z-10 grid items-center gap-6 md:grid-cols-12">
               <div className="space-y-4 md:col-span-8">
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="rounded-full bg-orange-500/15 px-3 py-1 font-semibold text-orange-300 ring-1 ring-orange-500/30">
-                    #1 Trending Airing
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] uppercase tracking-wider">
+                  <span className="border border-rose-500/60 bg-rose-500/20 px-2.5 py-0.5 font-bold text-rose-300">
+                    #01 // PRIORITY BROADCAST
                   </span>
                   {featuredAnime.score && (
-                    <span className="rounded-full bg-amber-500/15 px-3 py-1 font-semibold text-amber-300">
-                      ★ {featuredAnime.score.toFixed(1)}
+                    <span className="border border-amber-300/50 bg-amber-300/15 px-2.5 py-0.5 font-bold tabular-nums text-amber-300">
+                      SCORE ★ {featuredAnime.score.toFixed(1)}
                     </span>
                   )}
-                  <span className="rounded-full bg-zinc-800 px-3 py-1 text-zinc-300">
-                    Default Mode: {audioMode.toUpperCase()}
+                  <span className="border border-cyan-500/35 bg-[#05070f]/80 px-2.5 py-0.5 text-cyan-200">
+                    CHANNEL: {audioMode.toUpperCase()}
                   </span>
                 </div>
-                <h1 className="text-2xl font-black tracking-tight text-white sm:text-4xl">
+
+                <h1 className="cyber-glitch-text text-3xl font-bold uppercase tracking-wide text-white sm:text-5xl">
                   {featuredAnime.title_english || featuredAnime.title}
                 </h1>
+
                 {featuredAnime.synopsis && (
-                  <p className="line-clamp-3 max-w-2xl text-sm leading-relaxed text-zinc-300">
+                  <p className="line-clamp-3 max-w-2xl text-sm leading-relaxed text-[#9bb8d3]">
                     {featuredAnime.synopsis}
                   </p>
                 )}
+
                 <div className="flex flex-wrap items-center gap-3 pt-1">
                   <button
                     type="button"
                     onClick={() => void handleSelectAnime(featuredAnime)}
-                    className="rounded-xl bg-orange-500 px-5 py-2.5 text-sm font-bold text-white shadow-lg shadow-orange-500/25 transition hover:bg-orange-400"
+                    className="hud-chamfer bg-amber-300 px-6 py-2.5 font-mono text-xs font-bold uppercase tracking-widest text-[#05070f] shadow-[0_0_20px_rgba(249,240,2,0.35)] transition hover:bg-cyan-300 hover:shadow-[0_0_22px_rgba(5,217,232,0.5)]"
                   >
-                    ▶ Watch Episode 1 ({audioMode.toUpperCase()})
+                    ▶ Launch Ep 01 ({audioMode.toUpperCase()})
                   </button>
                   <button
                     type="button"
                     onClick={() => handleToggleBookmark(featuredAnime)}
-                    className="rounded-xl border border-zinc-700 bg-zinc-900/80 px-4 py-2.5 text-sm font-semibold text-zinc-200 transition hover:border-zinc-600"
+                    className="hud-chamfer-sm border border-cyan-500/45 bg-[#05070f]/85 px-4 py-2.5 font-mono text-xs font-semibold uppercase tracking-wider text-cyan-200 transition hover:border-cyan-300 hover:text-white"
                   >
                     {bookmarkedIds.has(featuredAnime.mal_id)
-                      ? "✓ Saved in Watchlist"
-                      : "+ Add to Watchlist"}
+                      ? "✓ Saved in Queue"
+                      : "+ Add to Queue"}
                   </button>
                 </div>
               </div>
 
               <div className="hidden justify-end md:col-span-4 md:flex">
-                <div className="relative h-64 w-44 overflow-hidden rounded-2xl border border-zinc-700/80 shadow-2xl">
-                  <Image
-                    src={
-                      featuredAnime.images?.jpg?.large_image_url ||
-                      featuredAnime.images?.jpg?.image_url
-                    }
-                    alt={featuredAnime.title}
-                    fill
-                    sizes="176px"
-                    className="object-cover"
-                  />
+                <div className="relative border border-cyan-400/50 bg-[#05070f] p-1.5 shadow-[0_0_26px_rgba(5,217,232,0.18)]">
+                  <HudBrackets size="sm" tone="amber" />
+                  <div className="relative h-64 w-44 overflow-hidden">
+                    <Image
+                      src={
+                        featuredAnime.images?.jpg?.large_image_url ||
+                        featuredAnime.images?.jpg?.image_url
+                      }
+                      alt={featuredAnime.title}
+                      fill
+                      sizes="176px"
+                      className="object-cover"
+                    />
+                  </div>
+                  <div className="mt-1 flex items-center justify-between px-1 font-mono text-[9px] uppercase tracking-widest text-cyan-300/80">
+                    <span>SIG // LOCK</span>
+                    <span>HD.FEED</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -581,49 +649,56 @@ export default function HomePage() {
         </section>
       )}
 
-      {/* Catalog Section */}
+      {/* Catalog Matrix */}
       <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-cyan-500/20 pb-4">
           <div>
-            <h2 className="text-xl font-bold text-white">
+            <HudSectionLabel code="GRID.01" tone="cyan">
+              CATALOG MATRIX
+            </HudSectionLabel>
+            <h2 className="mt-1 text-2xl font-bold uppercase tracking-wider text-white">
               {activeFilter === "watchlist"
-                ? "Your Saved Watchlist"
+                ? "Saved Watchlist Queue"
                 : activeSearch
-                  ? `Search Results for "${activeSearch}"`
+                  ? `Search Results // "${activeSearch}"`
                   : FILTERS.find((f) => f.id === activeFilter)?.label ??
                     "Discover Anime"}
             </h2>
-            <p className="mt-0.5 text-xs text-zinc-400">
-              Powered by HiAnime (ani-cli) · AniList · Kitsu · Jikan · Studio Ghibli · Trace.moe
+            <p className="mt-0.5 font-mono text-[11px] text-[#6d8ba8]">
+              LINKS: HiAnime (ani-cli) · AniList · Kitsu · Jikan · Studio Ghibli · Trace.moe
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {FILTERS.map((filter) => (
-              <button
-                key={filter.id}
-                type="button"
-                onClick={() => {
-                  setActiveSearch("");
-                  setSearchInput("");
-                  setPage(1);
-                  setActiveFilter(filter.id);
-                }}
-                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
-                  activeFilter === filter.id && !activeSearch
-                    ? "bg-orange-500 text-white shadow shadow-orange-500/25"
-                    : "border border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700"
-                }`}
-              >
-                {filter.label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2 font-mono">
+            {FILTERS.map((filter) => {
+              const isActive = activeFilter === filter.id && !activeSearch;
+              return (
+                <button
+                  key={filter.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveSearch("");
+                    setSearchInput("");
+                    setPage(1);
+                    setActiveFilter(filter.id);
+                  }}
+                  className={`hud-chamfer-sm border px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition ${
+                    isActive
+                      ? "hud-glow-cyan border-cyan-300 bg-cyan-400 text-[#05070f]"
+                      : "border-cyan-500/25 bg-[#0a0e17] text-[#8aa8c4] hover:border-cyan-400/60 hover:text-cyan-200"
+                  }`}
+                >
+                  <span className="mr-1 opacity-60">{filter.code}</span>
+                  {filter.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
         {errorMsg && (
-          <div className="mb-6 flex items-center justify-between rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
-            <span>Could not fetch anime: {errorMsg}</span>
+          <div className="mb-6 flex items-center justify-between border border-rose-500/50 bg-rose-500/10 px-4 py-3 font-mono text-xs text-rose-200">
+            <span>ERR_NET_LINK // Could not fetch anime: {errorMsg}</span>
             <button
               type="button"
               onClick={() => {
@@ -637,9 +712,9 @@ export default function HomePage() {
                   );
                 }
               }}
-              className="rounded-lg bg-red-500/20 px-3 py-1 text-xs font-semibold hover:bg-red-500/30"
+              className="hud-chamfer-sm border border-rose-400/60 bg-rose-500/20 px-3 py-1 font-bold uppercase tracking-wider text-rose-200 hover:bg-rose-500/35"
             >
-              Retry
+              Retry Link
             </button>
           </div>
         )}
@@ -649,27 +724,28 @@ export default function HomePage() {
             {Array.from({ length: 12 }).map((_, idx) => (
               <div
                 key={idx}
-                className="overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900/60"
+                className="overflow-hidden border border-cyan-500/20 bg-[#0a0e17]/80"
               >
-                <div className="aspect-[2/3] animate-pulse bg-zinc-800/80" />
-                <div className="space-y-2 p-3">
-                  <div className="h-3.5 w-4/5 animate-pulse rounded bg-zinc-800" />
-                  <div className="h-3 w-1/2 animate-pulse rounded bg-zinc-800" />
+                <div className="aspect-[2/3] animate-pulse bg-cyan-950/35" />
+                <div className="space-y-2 border-t border-cyan-500/15 p-3">
+                  <div className="h-3.5 w-4/5 animate-pulse bg-cyan-950/50" />
+                  <div className="h-3 w-1/2 animate-pulse bg-cyan-950/40" />
                 </div>
               </div>
             ))}
           </div>
         ) : displayedAnime.length === 0 ? (
-          <div className="rounded-3xl border border-zinc-800 bg-zinc-900/40 px-6 py-16 text-center">
-            <p className="text-base font-semibold text-zinc-200">
+          <div className="hud-panel relative px-6 py-16 text-center">
+            <HudBrackets tone="magenta" />
+            <p className="font-mono text-sm font-bold uppercase tracking-widest text-rose-300">
               {activeFilter === "watchlist"
-                ? "Your watchlist is empty"
-                : "No anime found"}
+                ? "QUEUE_EMPTY // NO SAVED TITLES"
+                : "NO_TARGETS_MATCHED"}
             </p>
-            <p className="mt-1 text-xs text-zinc-500">
+            <p className="mt-2 font-mono text-xs text-[#6d8ba8]">
               {activeFilter === "watchlist"
-                ? "Click '+ List' on any anime card to save it here."
-                : "Try another title or switch back to Airing Now."}
+                ? "Click '+ LIST' on any anime card to lock it into your queue."
+                : "Try another title or switch back to 01 Airing Now."}
             </p>
           </div>
         ) : (
@@ -702,9 +778,9 @@ export default function HomePage() {
                       searchSource
                     );
                   }}
-                  className="rounded-xl border border-zinc-800 bg-zinc-900 px-6 py-2.5 text-sm font-semibold text-zinc-200 transition hover:border-orange-500/60 hover:text-white disabled:opacity-50"
+                  className="hud-chamfer border border-cyan-400/50 bg-[#0a0e17] px-7 py-2.5 font-mono text-xs font-bold uppercase tracking-widest text-cyan-300 transition hover:border-cyan-300 hover:bg-cyan-400/15 hover:text-white disabled:opacity-50"
                 >
-                  {loading ? "Loading..." : "Load More Anime"}
+                  {loading ? "SYNCING_NODES..." : "Load More Nodes >>"}
                 </button>
               </div>
             )}
@@ -712,12 +788,19 @@ export default function HomePage() {
         )}
       </main>
 
+      {/* Intercepted Anime Quote Telemetry */}
       {quote && (
         <section className="mx-auto max-w-7xl px-4 pb-8 sm:px-6 lg:px-8">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800/80 bg-zinc-900/50 px-5 py-3.5 text-xs">
-            <p className="flex-1 text-zinc-300">
-              <span className="italic text-zinc-200">&ldquo;{quote.content}&rdquo;</span>
-              <span className="ml-2 text-zinc-400">
+          <div className="hud-panel relative flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-xs">
+            <HudBrackets size="sm" tone="cyan" />
+            <div className="min-w-0 flex-1">
+              <span className="mr-2 font-mono text-[10px] font-bold uppercase tracking-widest text-cyan-400">
+                [COMMS_INTERCEPT]
+              </span>
+              <span className="italic text-[#e6f9ff]">
+                &ldquo;{quote.content}&rdquo;
+              </span>
+              <span className="ml-2 font-mono text-[11px] text-[#8aa8c4]">
                 — {quote.character},{" "}
                 <button
                   type="button"
@@ -726,16 +809,19 @@ export default function HomePage() {
                     setSearchInput(quote.anime);
                     setActiveSearch(quote.anime);
                     setPage(1);
-                    if (activeFilter === "watchlist" || activeFilter === "ghibli") {
+                    if (
+                      activeFilter === "watchlist" ||
+                      activeFilter === "ghibli"
+                    ) {
                       setActiveFilter("airing");
                     }
                   }}
-                  className="font-semibold text-orange-400 hover:underline"
+                  className="font-semibold text-amber-300 hover:underline"
                 >
                   {quote.anime}
                 </button>
               </span>
-            </p>
+            </div>
             <button
               type="button"
               onClick={() => {
@@ -743,20 +829,21 @@ export default function HomePage() {
                   if (q) setQuote(q);
                 });
               }}
-              className="shrink-0 rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-[11px] font-semibold text-zinc-300 hover:border-zinc-700"
+              className="hud-chamfer-sm shrink-0 border border-cyan-500/35 bg-[#05070f] px-3 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-cyan-300 hover:border-cyan-300"
             >
-              Next Quote
+              Next Signal
             </button>
           </div>
         </section>
       )}
 
-      <footer className="border-t border-zinc-900 py-6 text-center text-xs text-zinc-500">
-        ANIME WATCHER · public-apis: AniList · Kitsu · Jikan · Studio Ghibli · Trace.moe · AnimeChan · AniSkip
+      <footer className="border-t border-cyan-500/20 bg-[#05070f]/90 py-6 text-center font-mono text-[11px] uppercase tracking-[0.18em] text-[#56708c]">
+        ANIME // WATCHER · TELEMETRY APIS: ANILIST · KITSU · JIKAN · GHIBLI · TRACE.MOE · ANIMECHAN · ANISKIP
       </footer>
 
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 rounded-xl border border-zinc-700 bg-zinc-900/95 px-4 py-2.5 text-xs font-medium text-zinc-100 shadow-2xl backdrop-blur">
+        <div className="hud-glow-cyan fixed bottom-5 right-5 z-50 border border-cyan-400/70 border-l-4 border-l-amber-300 bg-[#05070f]/95 px-4 py-2.5 font-mono text-xs font-medium text-cyan-100 backdrop-blur">
+          <span className="mr-2 text-amber-300">[SYS]</span>
           {toast}
         </div>
       )}
