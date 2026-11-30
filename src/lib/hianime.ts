@@ -411,20 +411,24 @@ export async function fetchHiAnimeEpisodeServers(
 
       options.push({
         id: `${mode}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${idx}`,
-        name: isMegaPlay ? `${name} (MegaPlay)` : name,
+        name: isMegaPlay ? `${name} (MegaPlay · Ads)` : name,
         url: decodedUrl,
         mode,
         streamType: "embed",
-        // MegaPlay HD-1 serves separate Dub audio files rather than ZokoAnime's cloned Sub streams
-        isDubConfirmed: mode === "dub" ? isMegaPlay || name !== "ZokoAnime" : false,
+        isDubConfirmed: mode === "dub",
       });
     });
 
-    // Sort HD-1 (MegaPlay) first so authentic English Dub is always selected by default
+    // Prioritize sandbox-safe ZokoStream/ZokoAnime servers first (popup/redirect-free),
+    // keeping MegaPlay HD-1 as a last-resort backup since MegaPlay rejects iframe sandboxing.
     return options.sort((a, b) => {
-      const aPri = a.url.includes("megaplay.buzz") ? 0 : a.name.includes("ZokoStream") ? 1 : 2;
-      const bPri = b.url.includes("megaplay.buzz") ? 0 : b.name.includes("ZokoStream") ? 1 : 2;
-      return aPri - bPri;
+      const rank = (srv: StreamServerOption) =>
+        srv.url.includes("megaplay.buzz")
+          ? 2
+          : srv.name === "ZokoAnime"
+            ? 0
+            : 1;
+      return rank(a) - rank(b);
     });
   };
 

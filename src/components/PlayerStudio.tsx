@@ -332,7 +332,11 @@ export function PlayerStudio({
                     src={streamSource.streamUrl}
                     title={`${anime.title_english || anime.title} Episode ${selectedEpisode.mal_id} (${audioMode.toUpperCase()})`}
                     className="h-full w-full border-0"
-                    sandbox="allow-scripts allow-same-origin allow-forms allow-presentation allow-orientation-lock allow-pointer-lock"
+                    sandbox={
+                      streamSource.streamUrl.includes("megaplay.buzz")
+                        ? undefined
+                        : "allow-scripts allow-same-origin allow-forms allow-presentation allow-orientation-lock allow-pointer-lock"
+                    }
                     allow="autoplay; fullscreen; encrypted-media; picture-in-picture; screen-wake-lock"
                     allowFullScreen
                   />
