@@ -1,0 +1,1 @@
+(globalThis.TURBOPACK||(globalThis.TURBOPACK=[])).push(["object"==typeof document?document.currentScript:void 0,52476,t=>{t.q("/Anime-Watcher/_next/static/media/logo.157dr8arbvc8m.jpg")}]);
