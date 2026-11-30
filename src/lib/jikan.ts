@@ -34,6 +34,8 @@ export interface AnimeSummary {
   has_dub?: boolean;
   sub_count?: number;
   dub_count?: number;
+  has_seasons?: boolean;
+  season_count?: number;
   source?: "anilist" | "kitsu" | "jikan" | "hianime" | "ghibli";
   title: string;
   title_english: string | null;
@@ -76,6 +78,23 @@ export interface EpisodeItem {
   recap: boolean;
 }
 
+export interface AnimeSeasonItem {
+  seasonNumber: number;
+  mal_id: number;
+  anilist_id?: number;
+  hianime_id?: number;
+  has_mal_id?: boolean;
+  source: "anilist" | "hianime";
+  title: string;
+  title_english: string | null;
+  episodes: number | null;
+  aired_episodes: number | null;
+  year: number | null;
+  format: string | null;
+  status: string | null;
+  coverImage: string;
+}
+
 export type StreamServer = string;
 
 export interface StreamSourceResponse {
@@ -94,6 +113,26 @@ export interface StreamSourceResponse {
 }
 
 export type { StreamServerOption };
+
+interface AniListRelationNode {
+  id: number;
+  idMal?: number | null;
+  type?: string | null;
+  format?: string | null;
+  status?: string | null;
+  episodes?: number | null;
+  nextAiringEpisode?: { episode: number } | null;
+  seasonYear?: number | null;
+  siteUrl?: string | null;
+  title?: { romaji: string | null; english: string | null } | null;
+  coverImage?: { large: string | null; extraLarge: string | null } | null;
+  relations?: {
+    edges?: Array<{
+      relationType: string | null;
+      node: AniListRelationNode | null;
+    }>;
+  } | null;
+}
 
 interface AniListMedia {
   id: number;
@@ -116,6 +155,12 @@ interface AniListMedia {
     thumbnail: string | null;
     url: string | null;
   }> | null;
+  relations?: {
+    edges?: Array<{
+      relationType: string | null;
+      node: AniListRelationNode | null;
+    }>;
+  } | null;
 }
 
 interface AniListPageResponse {
@@ -218,6 +263,12 @@ const ANILIST_MEDIA_FIELDS = `
   studios(isMain: true) { nodes { id name } }
   trailer { id site }
   streamingEpisodes { title thumbnail url }
+  relations {
+    edges {
+      relationType
+      node { id type format }
+    }
+  }
 `;
 
 function cleanSynopsis(raw: string | null | undefined): string | null {
@@ -252,10 +303,20 @@ function mapAniListMedia(media: AniListMedia): AnimeSummary {
       ? `https://www.youtube.com/embed/${media.trailer.id}`
       : null;
 
+  const seriesEdges = (media.relations?.edges ?? []).filter(
+    (e) =>
+      e.node?.type === "ANIME" &&
+      (e.relationType === "SEQUEL" || e.relationType === "PREQUEL") &&
+      (e.node.format === "TV" ||
+        e.node.format === "TV_SHORT" ||
+        e.node.format === "ONA")
+  );
+
   return {
     mal_id: media.idMal ?? media.id,
     anilist_id: media.id,
     has_mal_id: Boolean(media.idMal),
+    has_seasons: seriesEdges.length > 0,
     source: "anilist",
     title: media.title.romaji || media.title.english || "Untitled",
     title_english: media.title.english || media.title.romaji || null,
@@ -1110,5 +1171,366 @@ export async function resolveEpisodeStream(
     message: resolvedDubUnavailable
       ? `English Dub is not yet available for Ep ${episodeNumber}. Switched cleanly to ${chosen.name} (SUB).`
       : `Streaming Ep ${episodeNumber} (${chosen.mode.toUpperCase()}) on ${chosen.name}. Switch servers above if needed.`,
+  };
+}
+
+const SEASON_FORMATS = new Set(["TV", "TV_SHORT", "ONA"]);
+
+const ANILIST_SEASON_NODE_FIELDS = `
+  id
+  idMal
+  type
+  format
+  status
+  episodes
+  nextAiringEpisode { episode }
+  seasonYear
+  siteUrl
+  title { romaji english }
+  coverImage { large extraLarge }
+`;
+
+const ANILIST_SEASONS_QUERY = `
+  query ($id: Int, $mal: Int) {
+    Media(id: $id, idMal: $mal, type: ANIME) {
+      ${ANILIST_SEASON_NODE_FIELDS}
+      relations {
+        edges {
+          relationType
+          node {
+            ${ANILIST_SEASON_NODE_FIELDS}
+            relations {
+              edges {
+                relationType
+                node {
+                  ${ANILIST_SEASON_NODE_FIELDS}
+                  relations {
+                    edges {
+                      relationType
+                      node {
+                        ${ANILIST_SEASON_NODE_FIELDS}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+`;
+
+function collectAniListSeasonGraph(
+  root: AniListRelationNode,
+  nodesById: Map<number, AniListRelationNode>,
+  sequels: Map<number, number[]>,
+  prequels: Map<number, number[]>,
+  rootId: number
+) {
+  const visit = (node: AniListRelationNode) => {
+    const isSeries =
+      node.id === rootId ||
+      (node.type === "ANIME" && SEASON_FORMATS.has(node.format ?? ""));
+    if (!isSeries) return;
+
+    const existing = nodesById.get(node.id);
+    if (!existing || (!existing.relations && node.relations)) {
+      nodesById.set(node.id, node);
+    }
+
+    for (const edge of node.relations?.edges ?? []) {
+      const target = edge.node;
+      if (
+        !target ||
+        target.type !== "ANIME" ||
+        (!SEASON_FORMATS.has(target.format ?? "") && target.id !== rootId)
+      ) {
+        continue;
+      }
+
+      if (edge.relationType === "SEQUEL") {
+        const list = sequels.get(node.id) ?? [];
+        if (!list.includes(target.id)) list.push(target.id);
+        sequels.set(node.id, list);
+
+        const rev = prequels.get(target.id) ?? [];
+        if (!rev.includes(node.id)) rev.push(node.id);
+        prequels.set(target.id, rev);
+      } else if (edge.relationType === "PREQUEL") {
+        const list = prequels.get(node.id) ?? [];
+        if (!list.includes(target.id)) list.push(target.id);
+        prequels.set(node.id, list);
+
+        const fwd = sequels.get(target.id) ?? [];
+        if (!fwd.includes(node.id)) fwd.push(node.id);
+        sequels.set(target.id, fwd);
+      }
+
+      visit(target);
+    }
+  };
+
+  visit(root);
+}
+
+async function queryAniListSeasonNode(params: {
+  id?: number;
+  mal?: number;
+}): Promise<AniListRelationNode | null> {
+  const res = await fetch(ANILIST_ENDPOINT, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({
+      query: ANILIST_SEASONS_QUERY,
+      variables: params.id ? { id: params.id } : { mal: params.mal },
+    }),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as {
+    data?: { Media?: AniListRelationNode | null };
+  };
+  return json.data?.Media ?? null;
+}
+
+function buildOrderedSeasonChain(
+  nodesById: Map<number, AniListRelationNode>,
+  sequels: Map<number, number[]>,
+  prequels: Map<number, number[]>,
+  rootId: number
+): AnimeSeasonItem[] {
+  if (nodesById.size === 0) return [];
+
+  // Walk backward from rootId along PREQUEL edges to locate Season 1
+  const backVisited = new Set<number>([rootId]);
+  let headId: number = rootId;
+  while (true) {
+    const prevCandidates: number[] = (prequels.get(headId) ?? []).filter(
+      (id) => !backVisited.has(id) && nodesById.has(id)
+    );
+    if (prevCandidates.length === 0) break;
+    prevCandidates.sort((a, b) => {
+      const na = nodesById.get(a);
+      const nb = nodesById.get(b);
+      return (na?.seasonYear ?? 9999) - (nb?.seasonYear ?? 9999);
+    });
+    headId = prevCandidates[0];
+    backVisited.add(headId);
+  }
+
+  // Walk forward along SEQUEL edges
+  const orderedIds: number[] = [];
+  const fwdVisited = new Set<number>();
+  let currId: number | undefined = headId;
+  while (currId !== undefined && !fwdVisited.has(currId)) {
+    fwdVisited.add(currId);
+    orderedIds.push(currId);
+    const nextCandidates: number[] = (sequels.get(currId) ?? []).filter(
+      (id) => !fwdVisited.has(id) && nodesById.has(id)
+    );
+    if (nextCandidates.length === 0) break;
+    nextCandidates.sort((a, b) => {
+      const na = nodesById.get(a);
+      const nb = nodesById.get(b);
+      return (na?.seasonYear ?? 9999) - (nb?.seasonYear ?? 9999);
+    });
+    currId = nextCandidates[0];
+  }
+
+  // Include any remaining connected series nodes sorted by year/id
+  for (const id of Array.from(nodesById.keys()).sort((a, b) => {
+    const na = nodesById.get(a);
+    const nb = nodesById.get(b);
+    return (na?.seasonYear ?? 9999) - (nb?.seasonYear ?? 9999) || a - b;
+  })) {
+    if (!fwdVisited.has(id)) orderedIds.push(id);
+  }
+
+  return orderedIds
+    .map((id) => nodesById.get(id))
+    .filter((n): n is AniListRelationNode => Boolean(n))
+    .map((n, idx) => {
+      const airedEpisodes = n.nextAiringEpisode?.episode
+        ? Math.max(n.nextAiringEpisode.episode - 1, 1)
+        : n.episodes ?? null;
+      return {
+        seasonNumber: idx + 1,
+        mal_id: n.idMal ?? n.id,
+        anilist_id: n.id,
+        has_mal_id: Boolean(n.idMal),
+        source: "anilist" as const,
+        title: n.title?.romaji || n.title?.english || `Season ${idx + 1}`,
+        title_english: n.title?.english || n.title?.romaji || null,
+        episodes: n.episodes ?? null,
+        aired_episodes: airedEpisodes,
+        year: n.seasonYear ?? null,
+        format: n.format ?? "TV",
+        status: mapAniListStatus(n.status ?? null),
+        coverImage:
+          n.coverImage?.extraLarge || n.coverImage?.large || "",
+      };
+    });
+}
+
+function stripSeasonSuffix(title: string): string {
+  return title
+    .replace(/\((?:tv|\d{4})\)/gi, "")
+    .replace(/\s*(?::|-)?\s*(?:season\s*\d+|2nd\s*season|3rd\s*season|4th\s*season|5th\s*season|part\s*\d+|final\s*season).*$/i, "")
+    .trim();
+}
+
+/**
+ * Discovers all sequential TV/ONA seasons for an anime via AniList relations
+ * (extending beyond 3 hops if needed) with HiAnime franchise fallback.
+ */
+export async function fetchAnimeSeasonsChain(
+  anime: AnimeSummary
+): Promise<AnimeSeasonItem[]> {
+  try {
+    const lookupParams = anime.anilist_id
+      ? { id: anime.anilist_id }
+      : anime.has_mal_id
+        ? { mal: anime.mal_id }
+        : null;
+
+    if (lookupParams) {
+      const rootNode = await queryAniListSeasonNode(lookupParams);
+      if (rootNode) {
+        const nodesById = new Map<number, AniListRelationNode>();
+        const sequels = new Map<number, number[]>();
+        const prequels = new Map<number, number[]>();
+
+        collectAniListSeasonGraph(
+          rootNode,
+          nodesById,
+          sequels,
+          prequels,
+          rootNode.id
+        );
+
+        let chain = buildOrderedSeasonChain(
+          nodesById,
+          sequels,
+          prequels,
+          rootNode.id
+        );
+
+        // Extend forward once more if the franchise has >3 seasons (e.g., Attack on Titan, MHA)
+        for (let ext = 0; ext < 2 && chain.length >= 3; ext++) {
+          const tail = chain[chain.length - 1];
+          if (!tail.anilist_id) break;
+          const tailNode = await queryAniListSeasonNode({
+            id: tail.anilist_id,
+          });
+          if (!tailNode) break;
+          const prevCount = nodesById.size;
+          collectAniListSeasonGraph(
+            tailNode,
+            nodesById,
+            sequels,
+            prequels,
+            rootNode.id
+          );
+          if (nodesById.size === prevCount) break;
+          chain = buildOrderedSeasonChain(
+            nodesById,
+            sequels,
+            prequels,
+            rootNode.id
+          );
+        }
+
+        if (chain.length > 0) return chain;
+      }
+    }
+  } catch {
+    // Fall through cleanly to HiAnime franchise fallback
+  }
+
+  // Fallback via HiAnime franchise search when AniList relations are unavailable
+  try {
+    const rawTitle = anime.title_english || anime.title;
+    const baseTitle = stripSeasonSuffix(rawTitle);
+    const items = await searchHiAnimeRaw(baseTitle || rawTitle);
+    const baseNorm = normalizeCompareTitle(baseTitle || rawTitle);
+
+    const tvSeasons = items
+      .filter((item) => {
+        const typeUpper = (item.type || "TV").toUpperCase();
+        if (typeUpper !== "TV") return false;
+        const norm = normalizeCompareTitle(item.title);
+        if (!norm.startsWith(baseNorm)) return false;
+        if (/\b(?:recap|special|pv|mini|summary)\b/i.test(item.title)) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999) || a.id - b.id);
+
+    if (tvSeasons.length > 1) {
+      return tvSeasons.map((item, idx) => ({
+        seasonNumber: idx + 1,
+        mal_id: item.id,
+        hianime_id: item.id,
+        has_mal_id: false,
+        source: "hianime" as const,
+        title: item.title_jp || item.title,
+        title_english: item.title,
+        episodes: item.ep_count ?? item.sub_count ?? null,
+        aired_episodes: item.sub_count ?? item.ep_count ?? null,
+        year: item.year ?? null,
+        format: item.type ?? "TV",
+        status: null,
+        coverImage: item.poster_url || "",
+      }));
+    }
+  } catch {
+    // Return empty array when no multi-season links exist
+  }
+
+  return [];
+}
+
+/**
+ * Converts a season entry into an AnimeSummary so PlayerStudio can load and stream it.
+ */
+export function seasonItemToSummary(
+  season: AnimeSeasonItem,
+  fallbackImage?: string
+): AnimeSummary {
+  const image = season.coverImage || fallbackImage || "";
+  return {
+    mal_id: season.mal_id,
+    anilist_id: season.anilist_id,
+    hianime_id: season.hianime_id,
+    has_mal_id: season.has_mal_id,
+    source: season.source,
+    title: season.title,
+    title_english: season.title_english,
+    synopsis: null,
+    score: null,
+    type: season.format || "TV",
+    episodes: season.episodes,
+    aired_episodes: season.aired_episodes,
+    status: season.status,
+    year: season.year,
+    rating: null,
+    url: season.anilist_id
+      ? `https://anilist.co/anime/${season.anilist_id}`
+      : `https://myanimelist.net/anime/${season.mal_id}`,
+    images: {
+      jpg: {
+        image_url: image,
+        large_image_url: image,
+      },
+    },
+    genres: [],
+    studios: [],
+    has_seasons: true,
   };
 }

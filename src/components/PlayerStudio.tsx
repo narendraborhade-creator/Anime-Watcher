@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Hls from "hls.js";
 import { HudBrackets } from "@/components/HudPrimitives";
 import {
+  AnimeSeasonItem,
   AnimeSummary,
   AudioMode,
   EpisodeItem,
@@ -21,6 +22,8 @@ function formatClock(sec: number): string {
 
 interface PlayerStudioProps {
   anime: AnimeSummary;
+  seasons: AnimeSeasonItem[];
+  loadingSeasons: boolean;
   episodes: EpisodeItem[];
   loadingEpisodes: boolean;
   usingFallbackEpisodes: boolean;
@@ -33,17 +36,20 @@ interface PlayerStudioProps {
   isBookmarked: boolean;
   onClose: () => void;
   onSelectEpisode: (ep: EpisodeItem) => void;
+  onSelectSeason: (season: AnimeSeasonItem, startEpisode?: number) => void;
   onChangeAudioMode: (mode: AudioMode) => void;
   onChangeStreamServer: (server: StreamServer) => void;
   onToggleBookmark: (anime: AnimeSummary) => void;
 }
 
 /**
- * Tactical Cyberpunk HUD stream deck with HLS/embed player, server-node switching,
- * AniSkip OP/ED timecode markers, and searchable episode queue.
+ * Tactical Cyberpunk HUD stream deck with HLS/embed player, multi-season navigation,
+ * Play Next auto-advance on episode completion, AniSkip OP/ED telemetry, and episode queue.
  */
 export function PlayerStudio({
   anime,
+  seasons,
+  loadingSeasons,
   episodes,
   loadingEpisodes,
   usingFallbackEpisodes,
@@ -56,6 +62,7 @@ export function PlayerStudio({
   isBookmarked,
   onClose,
   onSelectEpisode,
+  onSelectSeason,
   onChangeAudioMode,
   onChangeStreamServer,
   onToggleBookmark,
@@ -64,8 +71,13 @@ export function PlayerStudio({
   const [viewTab, setViewTab] = useState<"episode" | "trailer">("episode");
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [skipTimes, setSkipTimes] = useState<EpisodeSkipTimes | null>(null);
+  const [autoPlayNext, setAutoPlayNext] = useState(true);
+  const [endedKey, setEndedKey] = useState<string | null>(null);
+  const [countdown, setCountdown] = useState(5);
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
+
+  const currentPlayKey = `${anime.mal_id}-${anime.anilist_id ?? 0}-${selectedEpisode?.mal_id ?? 0}-${audioMode}`;
 
   useEffect(() => {
     let active = true;
@@ -214,6 +226,102 @@ export function PlayerStudio({
       ? episodes[currentIndex + 1]
       : null;
 
+  const currentSeasonIndex = useMemo(() => {
+    if (seasons.length === 0) return -1;
+    return seasons.findIndex(
+      (s) =>
+        (anime.anilist_id && s.anilist_id === anime.anilist_id) ||
+        (anime.hianime_id && s.hianime_id === anime.hianime_id) ||
+        s.mal_id === anime.mal_id
+    );
+  }, [seasons, anime.anilist_id, anime.hianime_id, anime.mal_id]);
+
+  const nextSeason =
+    currentSeasonIndex >= 0 && currentSeasonIndex < seasons.length - 1
+      ? seasons[currentSeasonIndex + 1]
+      : null;
+
+  const nextTarget = nextEpisode
+    ? {
+        kind: "episode" as const,
+        episode: nextEpisode,
+        buttonLabel: "Next Ep →",
+        shortLabel: `EP.${String(nextEpisode.mal_id).padStart(2, "0")}`,
+        title: nextEpisode.title || `Episode ${nextEpisode.mal_id}`,
+      }
+    : nextSeason
+      ? {
+          kind: "season" as const,
+          season: nextSeason,
+          buttonLabel: `Next Season (S${nextSeason.seasonNumber}) →`,
+          shortLabel: `SEASON ${nextSeason.seasonNumber} · EP.01`,
+          title: nextSeason.title_english || nextSeason.title,
+        }
+      : null;
+
+  const handlePlayNext = useCallback(() => {
+    setEndedKey(null);
+    setViewTab("episode");
+    if (nextEpisode) {
+      onSelectEpisode(nextEpisode);
+    } else if (nextSeason) {
+      onSelectSeason(nextSeason, 1);
+    }
+  }, [nextEpisode, nextSeason, onSelectEpisode, onSelectSeason]);
+
+  const showEndedOverlay = endedKey === currentPlayKey && Boolean(nextTarget);
+
+  // Listen for episode completion signals from embedded ZokoAnime / MegaPlay iframes
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (!selectedEpisode) return;
+      let payload: Record<string, unknown> | null = null;
+      if (event.data && typeof event.data === "object") {
+        payload = event.data as Record<string, unknown>;
+      } else if (typeof event.data === "string") {
+        try {
+          const parsed = JSON.parse(event.data) as unknown;
+          if (parsed && typeof parsed === "object") {
+            payload = parsed as Record<string, unknown>;
+          }
+        } catch {
+          return;
+        }
+      }
+      if (!payload) return;
+
+      const isZokoEnded =
+        payload.channel === "zokoanime" &&
+        (payload.type === "ended" || payload.type === "complete");
+      const isGenericEnded =
+        payload.event === "complete" || payload.event === "ended";
+
+      if (isZokoEnded || isGenericEnded) {
+        setEndedKey(currentPlayKey);
+        setCountdown(5);
+      }
+    };
+
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [currentPlayKey, selectedEpisode]);
+
+  // Auto-advance countdown when episode has ended and Auto-Next is enabled
+  useEffect(() => {
+    if (!showEndedOverlay || !autoPlayNext) return;
+    const timer = window.setInterval(() => {
+      setCountdown((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(timer);
+          handlePlayNext();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [showEndedOverlay, autoPlayNext, handlePlayNext]);
+
   return (
     <section
       id="watch-studio"
@@ -289,6 +397,19 @@ export function PlayerStudio({
 
             <button
               type="button"
+              onClick={() => setAutoPlayNext((v) => !v)}
+              aria-pressed={autoPlayNext}
+              className={`hud-chamfer-sm border px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition ${
+                autoPlayNext
+                  ? "border-emerald-400/50 bg-emerald-500/15 text-emerald-300"
+                  : "border-cyan-500/30 bg-[#0a0e17] text-[#8aa8c4] hover:text-cyan-200"
+              }`}
+            >
+              Auto-Next: {autoPlayNext ? "ON" : "OFF"}
+            </button>
+
+            <button
+              type="button"
               onClick={() => onToggleBookmark(anime)}
               className={`hud-chamfer-sm border px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider transition ${
                 isBookmarked
@@ -347,6 +468,12 @@ export function PlayerStudio({
                       controls
                       playsInline
                       className="h-full w-full"
+                      onEnded={() => {
+                        if (nextTarget) {
+                          setEndedKey(currentPlayKey);
+                          setCountdown(5);
+                        }
+                      }}
                       onError={(e) => {
                         if (
                           !hlsRef.current &&
@@ -387,6 +514,44 @@ export function PlayerStudio({
                   <p className="font-mono text-[11px] text-[#6d8ba8]">
                     Toggle SUB · JP or DUB · EN anytime from the top deck bar.
                   </p>
+                </div>
+              )}
+
+              {showEndedOverlay && nextTarget && (
+                <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#05070f]/90 p-4 backdrop-blur-sm">
+                  <div className="hud-panel relative w-full max-w-md border-cyan-400/60 p-6 text-center">
+                    <HudBrackets size="sm" tone="cyan" />
+                    <p className="font-mono text-[10px] font-bold uppercase tracking-[0.22em] text-amber-300">
+                      EPISODE_COMPLETE // READY FOR NEXT
+                    </p>
+                    <p className="mt-2 font-mono text-xs uppercase tracking-wider text-cyan-300">
+                      UP NEXT · {nextTarget.shortLabel}
+                    </p>
+                    <h3 className="mt-1 line-clamp-2 text-lg font-bold text-white">
+                      {nextTarget.title}
+                    </h3>
+                    {autoPlayNext && (
+                      <p className="mt-2 font-mono text-[11px] tabular-nums text-emerald-300">
+                        AUTO-PLAYING IN {countdown}S...
+                      </p>
+                    )}
+                    <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5 font-mono">
+                      <button
+                        type="button"
+                        onClick={handlePlayNext}
+                        className="hud-chamfer-sm bg-cyan-400 px-4 py-2 text-xs font-bold uppercase tracking-wider text-[#05070f] shadow-[0_0_18px_rgba(5,217,232,0.45)] transition hover:bg-cyan-300"
+                      >
+                        ▶ Play {nextTarget.kind === "season" ? `Season ${nextTarget.season.seasonNumber}` : "Next Episode"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEndedKey(null)}
+                        className="hud-chamfer-sm border border-cyan-500/35 bg-[#0a0e17] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-cyan-200 transition hover:border-cyan-300"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
@@ -453,11 +618,15 @@ export function PlayerStudio({
                 </button>
                 <button
                   type="button"
-                  disabled={!nextEpisode}
-                  onClick={() => nextEpisode && onSelectEpisode(nextEpisode)}
-                  className="hud-chamfer-sm border border-cyan-500/30 bg-[#0a0e17] px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-cyan-200 transition hover:border-cyan-400 disabled:cursor-not-allowed disabled:opacity-35"
+                  disabled={!nextTarget}
+                  onClick={handlePlayNext}
+                  className={`hud-chamfer-sm border px-3 py-1 text-[11px] font-semibold uppercase tracking-wider transition disabled:cursor-not-allowed disabled:opacity-35 ${
+                    nextTarget?.kind === "season"
+                      ? "border-amber-300/70 bg-amber-300/15 text-amber-200 hover:bg-amber-300/25"
+                      : "border-cyan-500/30 bg-[#0a0e17] text-cyan-200 hover:border-cyan-400"
+                  }`}
                 >
-                  Next Ep →
+                  {nextTarget ? nextTarget.buttonLabel : "Next Ep →"}
                 </button>
               </div>
             </div>
@@ -524,6 +693,70 @@ export function PlayerStudio({
                 <p className="line-clamp-4 text-sm leading-relaxed text-[#9bb8d3]">
                   {anime.synopsis}
                 </p>
+              )}
+
+              {(loadingSeasons || seasons.length > 1) && (
+                <div className="border-t border-cyan-500/20 pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-mono">
+                    <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-cyan-300">
+                      SEASON_MATRIX //{" "}
+                      {loadingSeasons
+                        ? "SCANNING SEASONS..."
+                        : `${seasons.length} SEASONS AVAILABLE`}
+                    </span>
+                    {nextSeason && !nextEpisode && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectSeason(nextSeason, 1)}
+                        className="border border-amber-300/60 bg-amber-300/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-200 transition hover:bg-amber-300/25"
+                      >
+                        ▶ Continue to Season {nextSeason.seasonNumber}
+                      </button>
+                    )}
+                  </div>
+
+                  {seasons.length > 1 && (
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      {seasons.map((season) => {
+                        const isCurrent =
+                          (anime.anilist_id &&
+                            season.anilist_id === anime.anilist_id) ||
+                          (anime.hianime_id &&
+                            season.hianime_id === anime.hianime_id) ||
+                          season.mal_id === anime.mal_id;
+                        return (
+                          <button
+                            key={`${season.seasonNumber}-${season.mal_id}-${season.anilist_id ?? ""}`}
+                            type="button"
+                            onClick={() => {
+                              if (!isCurrent) {
+                                setViewTab("episode");
+                                onSelectSeason(season, 1);
+                              }
+                            }}
+                            className={`hud-chamfer-sm flex items-center gap-2 border px-3 py-1.5 text-left font-mono text-[11px] transition ${
+                              isCurrent
+                                ? "border-cyan-400 bg-cyan-400/20 text-white shadow-[0_0_12px_rgba(5,217,232,0.28)]"
+                                : "border-cyan-500/25 bg-[#05070f] text-[#9bb8d3] hover:border-cyan-400/70 hover:text-white"
+                            }`}
+                          >
+                            <span className="font-bold text-cyan-300">
+                              S{season.seasonNumber}
+                            </span>
+                            <span className="max-w-[180px] truncate">
+                              {season.title_english || season.title}
+                            </span>
+                            {season.episodes && (
+                              <span className="text-[10px] text-[#6d8ba8]">
+                                ({season.episodes} ep)
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import brandLogo from "@/assets/logo.jpg";
 import { AnimeCard } from "@/components/AnimeCard";
 import { HudBrackets, HudSectionLabel } from "@/components/HudPrimitives";
@@ -9,13 +9,16 @@ import { PlayerStudio } from "@/components/PlayerStudio";
 import { SceneFinderPanel } from "@/components/SceneFinderPanel";
 import {
   AnimeFilter,
+  AnimeSeasonItem,
   AnimeSummary,
   AudioMode,
   EpisodeItem,
   fetchAnimeCatalog,
   fetchAnimeDetailAndEpisodes,
+  fetchAnimeSeasonsChain,
   resolveEpisodeStream,
   SearchSource,
+  seasonItemToSummary,
   StreamServer,
   StreamSourceResponse,
 } from "@/lib/jikan";
@@ -58,6 +61,8 @@ export default function HomePage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [selectedAnime, setSelectedAnime] = useState<AnimeSummary | null>(null);
+  const [seasons, setSeasons] = useState<AnimeSeasonItem[]>([]);
+  const [loadingSeasons, setLoadingSeasons] = useState(false);
   const [episodes, setEpisodes] = useState<EpisodeItem[]>([]);
   const [loadingEpisodes, setLoadingEpisodes] = useState(false);
   const [usingFallbackEpisodes, setUsingFallbackEpisodes] = useState(false);
@@ -70,6 +75,7 @@ export default function HomePage() {
     null
   );
   const [loadingStream, setLoadingStream] = useState(false);
+  const selectionSeqRef = useRef(0);
 
   const [watchlist, setWatchlist] = useState<AnimeSummary[]>([]);
   const [watchedMap, setWatchedMap] = useState<Record<number, number[]>>({});
@@ -220,14 +226,46 @@ export default function HomePage() {
 
   const handleSelectAnime = async (
     anime: AnimeSummary,
-    targetEpisodeNumber?: number
+    targetEpisodeNumber?: number,
+    preserveSeasons?: AnimeSeasonItem[]
   ) => {
+    const seq = ++selectionSeqRef.current;
     setSelectedAnime(anime);
     setEpisodes([]);
     setSelectedEpisode(null);
     setStreamSource(null);
     setStreamServer("");
     setLoadingEpisodes(true);
+
+    if (preserveSeasons && preserveSeasons.length > 0) {
+      setSeasons(preserveSeasons);
+      setLoadingSeasons(false);
+    } else {
+      setSeasons([]);
+      setLoadingSeasons(true);
+      void fetchAnimeSeasonsChain(anime)
+        .then((chain) => {
+          if (selectionSeqRef.current !== seq) return;
+          setSeasons(chain);
+          if (chain.length > 1) {
+            setSelectedAnime((prev) =>
+              prev && prev.mal_id === anime.mal_id
+                ? {
+                    ...prev,
+                    has_seasons: true,
+                    season_count: chain.length,
+                  }
+                : prev
+            );
+          }
+        })
+        .catch(() => {
+          if (selectionSeqRef.current === seq) setSeasons([]);
+        })
+        .finally(() => {
+          if (selectionSeqRef.current === seq) setLoadingSeasons(false);
+        });
+    }
 
     setTimeout(() => {
       document
@@ -237,8 +275,13 @@ export default function HomePage() {
 
     try {
       const json = await fetchAnimeDetailAndEpisodes(anime);
-      const activeAnime = json.anime ?? anime;
-      setSelectedAnime(activeAnime);
+      if (selectionSeqRef.current !== seq) return;
+      const fetchedAnime = json.anime ?? anime;
+      setSelectedAnime((prev) => ({
+        ...fetchedAnime,
+        has_seasons: prev?.has_seasons ?? fetchedAnime.has_seasons,
+        season_count: prev?.season_count ?? fetchedAnime.season_count,
+      }));
       const eps = json.episodes ?? [];
       setEpisodes(eps);
       setUsingFallbackEpisodes(json.usingFallbackEpisodes);
@@ -248,14 +291,29 @@ export default function HomePage() {
             ? eps.find((e) => e.mal_id === targetEpisodeNumber)
             : undefined) ?? eps[0];
         setSelectedEpisode(chosen);
-        markWatched(activeAnime.mal_id, chosen.mal_id);
-        void resolveStream(activeAnime, chosen, audioMode);
+        markWatched(fetchedAnime.mal_id, chosen.mal_id);
+        void resolveStream(fetchedAnime, chosen, audioMode);
       }
     } catch {
-      showToast("Failed to load episode list.");
+      if (selectionSeqRef.current === seq) {
+        showToast("Failed to load episode list.");
+      }
     } finally {
-      setLoadingEpisodes(false);
+      if (selectionSeqRef.current === seq) {
+        setLoadingEpisodes(false);
+      }
     }
+  };
+
+  const handleSelectSeason = async (
+    season: AnimeSeasonItem,
+    startEpisode = 1
+  ) => {
+    const summary = seasonItemToSummary(
+      season,
+      selectedAnime?.images?.jpg?.large_image_url
+    );
+    await handleSelectAnime(summary, startEpisode, seasons);
   };
 
   const handleWatchSceneMatch = (match: SceneMatch) => {
@@ -553,6 +611,8 @@ export default function HomePage() {
       {selectedAnime && (
         <PlayerStudio
           anime={selectedAnime}
+          seasons={seasons}
+          loadingSeasons={loadingSeasons}
           episodes={episodes}
           loadingEpisodes={loadingEpisodes}
           usingFallbackEpisodes={usingFallbackEpisodes}
@@ -565,6 +625,9 @@ export default function HomePage() {
           isBookmarked={bookmarkedIds.has(selectedAnime.mal_id)}
           onClose={() => setSelectedAnime(null)}
           onSelectEpisode={handleSelectEpisode}
+          onSelectSeason={(season, startEp) =>
+            void handleSelectSeason(season, startEp)
+          }
           onChangeAudioMode={handleChangeAudioMode}
           onChangeStreamServer={handleChangeStreamServer}
           onToggleBookmark={handleToggleBookmark}

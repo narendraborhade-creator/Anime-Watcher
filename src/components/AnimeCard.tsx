@@ -68,6 +68,13 @@ export function AnimeCard({
               DUB
             </span>
           )}
+          {anime.has_seasons && (
+            <span className="border border-amber-300/50 bg-amber-300/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-300 backdrop-blur">
+              {anime.season_count && anime.season_count > 1
+                ? `${anime.season_count} SEASONS`
+                : "SEASONS"}
+            </span>
+          )}
           {isAiring && (
             <span className="ml-auto flex items-center gap-1 border border-emerald-400/45 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-emerald-300 backdrop-blur">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
