@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import brandLogo from "@/assets/logo.jpg";
 import { AnimeCard } from "@/components/AnimeCard";
 import { HudBrackets, HudSectionLabel } from "@/components/HudPrimitives";
 import { PlayerStudio } from "@/components/PlayerStudio";
@@ -379,8 +380,15 @@ export default function HomePage() {
             }}
             className="group flex items-center gap-3 text-left"
           >
-            <span className="hud-chamfer-sm relative flex h-10 w-10 items-center justify-center border border-cyan-400/70 bg-gradient-to-br from-cyan-500/25 via-[#0a0e17] to-rose-500/25 font-mono text-sm font-black text-cyan-300 shadow-[0_0_14px_rgba(5,217,232,0.3)] transition group-hover:border-cyan-300">
-              ▶
+            <span className="hud-chamfer-sm relative block h-10 w-16 shrink-0 overflow-hidden border border-cyan-400/70 bg-[#0a0e17] shadow-[0_0_14px_rgba(5,217,232,0.3)] transition group-hover:border-cyan-300">
+              <Image
+                src={brandLogo}
+                alt="ANIME // WATCHER Logo"
+                fill
+                sizes="64px"
+                priority
+                className="object-cover object-center transition-transform duration-300 group-hover:scale-105"
+              />
             </span>
             <div>
               <span className="cyber-glitch-text block text-base font-bold uppercase tracking-[0.16em] text-white">
