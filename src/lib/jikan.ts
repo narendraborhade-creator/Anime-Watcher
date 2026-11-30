@@ -667,6 +667,7 @@ export async function fetchAnimeCatalog(
         titles: [item.title_english, item.title],
         expectedEpisodes: item.episodes,
         expectedType: item.type,
+        requireSeasonMatch: true,
       });
       if (!match) return item;
       const itemFirstWord = normalizeCompareTitle(item.title_english || item.title).split(" ")[0];
@@ -1030,7 +1031,7 @@ export async function resolveEpisodeStream(
   if (anime.has_mal_id || anime.source === "anilist" || anime.source === "jikan") {
     const zokoTrack = mode === "dub" && dubAvailable ? "dub" : "sub";
     const zokoUrl = `${ZOKO_EMBED_BASE}/${malId}/${episodeNumber}/${zokoTrack}?color=f97316&autoplay=1`;
-    if (!servers.some((s) => s.url.startsWith(`${ZOKO_EMBED_BASE}/${malId}/${episodeNumber}/${zokoTrack}`))) {
+    if (!servers.some((s) => s.name === "ZokoAnime")) {
       servers.push({
         id: `zoko-${zokoTrack}`,
         name: "ZokoAnime",

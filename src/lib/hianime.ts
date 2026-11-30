@@ -70,6 +70,7 @@ export interface HiAnimeMatchOptions {
   titles: Array<string | null | undefined>;
   expectedEpisodes?: number | null;
   expectedType?: string | null;
+  requireSeasonMatch?: boolean;
 }
 
 export function pickBestHiAnimeCandidate(
@@ -102,6 +103,9 @@ export function pickBestHiAnimeCandidate(
       const tWords = tNorm.split(" ").filter((w) => w.length > 1);
       const tHasSeason = seasonRegex.test(tNorm);
       const rHasSeason = seasonRegex.test(rCombined);
+      if (options.requireSeasonMatch && tHasSeason !== rHasSeason) {
+        continue;
+      }
       const tHasExtra = extraRegex.test(tNorm);
       const rHasExtra = extraRegex.test(rCombined);
 
@@ -218,16 +222,33 @@ export async function searchHiAnimeRaw(
   const trimmed = query.trim();
   if (!trimmed) return [];
 
-  const url = `${HIANIME_BASE}/api/search/suggest?q=${encodeURIComponent(trimmed)}`;
-  const res = await fetch(url, {
-    headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(7000),
-  });
-  if (!res.ok) {
-    throw new Error(`HiAnime HTTP ${res.status}`);
+  const queries = [trimmed];
+  const spaceNormalized = trimmed.replace(/[-:]+/g, " ").replace(/\s+/g, " ").trim();
+  if (spaceNormalized && spaceNormalized.toLowerCase() !== trimmed.toLowerCase()) {
+    queries.push(spaceNormalized);
   }
-  const data = (await res.json()) as HiAnimeSuggestItem[];
-  return Array.isArray(data) ? data : [];
+
+  const seen = new Map<number, HiAnimeSuggestItem>();
+  for (const q of queries) {
+    const url = `${HIANIME_BASE}/api/search/suggest?q=${encodeURIComponent(q)}`;
+    const res = await fetch(url, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!res.ok) {
+      if (seen.size === 0 && q === queries[queries.length - 1]) {
+        throw new Error(`HiAnime HTTP ${res.status}`);
+      }
+      continue;
+    }
+    const data = (await res.json()) as HiAnimeSuggestItem[];
+    if (Array.isArray(data)) {
+      for (const item of data) {
+        if (!seen.has(item.id)) seen.set(item.id, item);
+      }
+    }
+  }
+  return Array.from(seen.values());
 }
 
 /**
