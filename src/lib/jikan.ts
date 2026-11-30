@@ -4,6 +4,7 @@ import {
   findBestHiAnimeMatch,
   HiAnimeEpisodeEntry,
   mapHiAnimeSuggestItem,
+  pickBestHiAnimeCandidate,
   searchHiAnimeRaw,
   StreamServerOption,
 } from "./hianime";
@@ -662,17 +663,18 @@ export async function fetchAnimeCatalog(
     // Enrich metadata results with HiAnime Sub/Dub counts & append unique HiAnime hits
     const matchedHiIds = new Set<number>();
     const enriched = metaData.map((item) => {
-      const t1 = normalizeCompareTitle(item.title_english);
-      const t2 = normalizeCompareTitle(item.title);
-      const match = hiRaw.find((h) => {
-        const h1 = normalizeCompareTitle(h.title);
-        const h2 = normalizeCompareTitle(h.title_jp);
-        return (
-          (t1 && (h1 === t1 || h2 === t1)) ||
-          (t2 && (h1 === t2 || h2 === t2))
-        );
+      const match = pickBestHiAnimeCandidate(hiRaw, {
+        titles: [item.title_english, item.title],
+        expectedEpisodes: item.episodes,
+        expectedType: item.type,
       });
       if (!match) return item;
+      const itemFirstWord = normalizeCompareTitle(item.title_english || item.title).split(" ")[0];
+      const matchNorm = normalizeCompareTitle(match.title);
+      const matchJpNorm = normalizeCompareTitle(match.title_jp);
+      if (itemFirstWord && !matchNorm.includes(itemFirstWord) && !matchJpNorm.includes(itemFirstWord)) {
+        return item;
+      }
       matchedHiIds.add(match.id);
       return {
         ...item,
@@ -752,9 +754,11 @@ export async function fetchAnimeDetailAndEpisodes(
         sub_count: activeAnime.sub_count,
         dub_count: activeAnime.dub_count,
       })
-    : findBestHiAnimeMatch([activeAnime.title_english, activeAnime.title]).catch(
-        () => null
-      );
+    : findBestHiAnimeMatch({
+        titles: [activeAnime.title_english, activeAnime.title],
+        expectedEpisodes: activeAnime.aired_episodes ?? activeAnime.episodes,
+        expectedType: activeAnime.type,
+      }).catch(() => null);
 
   if (selected.source === "hianime" && selected.hianime_id) {
     const [hiEps, malId] = await Promise.all([
@@ -979,8 +983,17 @@ export async function resolveEpisodeStream(
     dub: [],
   };
   let targetHiEpId = episodeHianimeId;
-  if (!targetHiEpId && anime.hianime_id) {
-    const hiEps = await fetchHiAnimeEpisodes(anime.hianime_id).catch(() => []);
+  let resolvedHiAnimeId = anime.hianime_id;
+  if (!targetHiEpId && !resolvedHiAnimeId) {
+    const hiMatch = await findBestHiAnimeMatch({
+      titles: [anime.title_english, anime.title],
+      expectedEpisodes: anime.aired_episodes ?? anime.episodes,
+      expectedType: anime.type,
+    }).catch(() => null);
+    resolvedHiAnimeId = hiMatch?.id;
+  }
+  if (!targetHiEpId && resolvedHiAnimeId) {
+    const hiEps = await fetchHiAnimeEpisodes(resolvedHiAnimeId).catch(() => []);
     targetHiEpId = hiEps.find((e) => e.mal_id === episodeNumber)?.hianime_ep_id;
   }
 

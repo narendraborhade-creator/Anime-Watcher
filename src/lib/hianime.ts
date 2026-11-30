@@ -36,9 +36,134 @@ export interface StreamServerOption {
 function normalizeTitle(str: string): string {
   return str
     .toLowerCase()
+    .replace(/\((?:tv|ona|ova|special|movie|dub|\d{4})\)/gi, " ")
     .replace(/[^a-z0-9\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function buildSearchVariants(titles: Array<string | null | undefined>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (val: string) => {
+    const clean = val.replace(/\s+/g, " ").trim();
+    if (clean && !seen.has(clean.toLowerCase())) {
+      seen.add(clean.toLowerCase());
+      out.push(clean);
+    }
+  };
+
+  for (const raw of titles) {
+    if (!raw) continue;
+    push(raw);
+    const noYearOrTag = raw.replace(/\((?:tv|\d{4})\)/gi, "").trim();
+    push(noYearOrTag);
+    // HiAnime suggest fails on hyphens like "One-Punch Man" unless normalized to spaces
+    if (/[-:]/.test(noYearOrTag)) {
+      push(noYearOrTag.replace(/[-:]+/g, " "));
+    }
+  }
+  return out;
+}
+
+export interface HiAnimeMatchOptions {
+  titles: Array<string | null | undefined>;
+  expectedEpisodes?: number | null;
+  expectedType?: string | null;
+}
+
+export function pickBestHiAnimeCandidate(
+  results: HiAnimeSuggestItem[],
+  options: HiAnimeMatchOptions
+): HiAnimeSuggestItem | null {
+  if (results.length === 0) return null;
+
+  const targetNorms = options.titles
+    .map((t) => (t ? normalizeTitle(t) : ""))
+    .filter(Boolean);
+  if (targetNorms.length === 0) return results[0];
+
+  const seasonRegex = /\b(?:season\s*\d+|2nd|3rd|4th|5th|part\s*\d+|final\s*season)\b/i;
+  const extraRegex = /\b(?:recap|special|specials|pv|preview|commemorative|mini|chibi|summary)\b/i;
+  const expectedTypeUpper = (options.expectedType || "").toUpperCase();
+  const expectedEps = options.expectedEpisodes ?? null;
+
+  let best: HiAnimeSuggestItem | null = null;
+  let bestScore = -Infinity;
+
+  for (const item of results) {
+    const rTitle = normalizeTitle(item.title);
+    const rJp = normalizeTitle(item.title_jp || "");
+    const rCombined = `${rTitle} ${rJp}`.trim();
+    let itemBest = -Infinity;
+
+    for (const tNorm of targetNorms) {
+      let score = 0;
+      const tWords = tNorm.split(" ").filter((w) => w.length > 1);
+      const tHasSeason = seasonRegex.test(tNorm);
+      const rHasSeason = seasonRegex.test(rCombined);
+      const tHasExtra = extraRegex.test(tNorm);
+      const rHasExtra = extraRegex.test(rCombined);
+
+      if (rTitle === tNorm || (rJp && rJp === tNorm)) {
+        score += 140;
+      } else if (rTitle.includes(tNorm) || tNorm.includes(rTitle)) {
+        score += 45;
+      }
+
+      for (const w of tWords) {
+        if (rTitle.includes(w) || rJp.includes(w)) score += 10;
+      }
+
+      if (tHasSeason === rHasSeason) {
+        score += 40;
+      } else {
+        score -= 65;
+      }
+
+      if (rHasExtra && !tHasExtra) {
+        score -= 85;
+      }
+
+      if (expectedTypeUpper && item.type) {
+        const rType = item.type.toUpperCase();
+        if (
+          expectedTypeUpper === rType ||
+          (expectedTypeUpper === "TV_SHORT" && rType === "TV")
+        ) {
+          score += 30;
+        } else if (
+          (expectedTypeUpper === "TV" && (rType === "SPECIAL" || rType === "OVA" || rType === "MOVIE")) ||
+          (expectedTypeUpper === "MOVIE" && rType !== "MOVIE")
+        ) {
+          score -= 45;
+        }
+      }
+
+      if (expectedEps && expectedEps > 1 && item.ep_count) {
+        if (item.ep_count === expectedEps) {
+          score += 50;
+        } else if (item.ep_count <= 2 && expectedEps >= 6) {
+          score -= 45;
+        } else {
+          score -= Math.min(25, Math.abs(item.ep_count - expectedEps));
+        }
+      }
+
+      if (item.has_dub || (item.dub_count ?? 0) > 0) {
+        score += 5;
+      }
+
+      if (score > itemBest) itemBest = score;
+    }
+
+    if (itemBest > bestScore) {
+      bestScore = itemBest;
+      best = item;
+    }
+  }
+
+  return bestScore > 0 ? best : results[0];
 }
 
 function decodeBase64Utf8(b64: string): string | null {
@@ -106,63 +231,49 @@ export async function searchHiAnimeRaw(
 }
 
 /**
- * Finds the closest HiAnime catalog entry for a given anime's English/Romaji titles.
+ * Finds the closest HiAnime catalog entry for a given anime's titles, episode count, and type.
  */
 export async function findBestHiAnimeMatch(
-  titles: Array<string | null | undefined>
+  titlesOrOptions: Array<string | null | undefined> | HiAnimeMatchOptions
 ): Promise<HiAnimeSuggestItem | null> {
-  const cleanTitles = Array.from(
-    new Set(titles.map((t) => t?.trim()).filter((t): t is string => Boolean(t)))
-  );
-  if (cleanTitles.length === 0) return null;
+  const options: HiAnimeMatchOptions = Array.isArray(titlesOrOptions)
+    ? { titles: titlesOrOptions }
+    : titlesOrOptions;
+  const searchVariants = buildSearchVariants(options.titles);
+  if (searchVariants.length === 0) return null;
 
-  for (const candidate of cleanTitles) {
+  const aggregated = new Map<number, HiAnimeSuggestItem>();
+
+  for (const candidate of searchVariants) {
     try {
       const results = await searchHiAnimeRaw(candidate);
-      if (results.length === 0) continue;
-
-      const targetNorm = normalizeTitle(candidate);
-      const targetHasSeason = /season\s*\d+|2nd|3rd|4th|part\s*\d+/i.test(targetNorm);
-
-      // Prefer exact normalized match on title or title_jp
-      const exact = results.find(
-        (r) =>
-          normalizeTitle(r.title) === targetNorm ||
-          (r.title_jp ? normalizeTitle(r.title_jp) === targetNorm : false)
-      );
-      if (exact) return exact;
-
-      // Score partial matches while avoiding mismatched sequels
-      let best: HiAnimeSuggestItem | null = null;
-      let bestScore = -1;
-      const targetWords = targetNorm.split(" ").filter((w) => w.length > 1);
-
-      for (const r of results) {
-        const rNorm = normalizeTitle(r.title);
-        const rHasSeason = /season\s*\d+|2nd|3rd|4th|part\s*\d+/i.test(rNorm);
-        let score = 0;
-
-        if (rNorm.includes(targetNorm) || targetNorm.includes(rNorm)) score += 50;
-        for (const w of targetWords) {
-          if (rNorm.includes(w)) score += 10;
-        }
-        if (targetHasSeason === rHasSeason) score += 25;
-        else score -= 25;
-
-        if (score > bestScore) {
-          bestScore = score;
-          best = r;
+      for (const item of results) {
+        aggregated.set(item.id, item);
+      }
+      // Stop early once we have an exact normalized title match on the target type/episodes
+      const picked = pickBestHiAnimeCandidate(Array.from(aggregated.values()), options);
+      if (picked) {
+        const pNorm = normalizeTitle(picked.title);
+        const pJpNorm = normalizeTitle(picked.title_jp || "");
+        const hasExact = options.titles.some((t) => {
+          const tn = t ? normalizeTitle(t) : "";
+          return tn && (pNorm === tn || pJpNorm === tn);
+        });
+        if (
+          hasExact &&
+          (!options.expectedEpisodes ||
+            !picked.ep_count ||
+            picked.ep_count === options.expectedEpisodes)
+        ) {
+          return picked;
         }
       }
-
-      if (best && bestScore > 15) return best;
-      return results[0];
     } catch {
-      // Try next candidate title
+      // Try next query variant
     }
   }
 
-  return null;
+  return pickBestHiAnimeCandidate(Array.from(aggregated.values()), options);
 }
 
 /**
