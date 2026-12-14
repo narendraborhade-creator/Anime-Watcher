@@ -641,16 +641,27 @@ function isGenericEpisodeTitle(title: string | null | undefined, epNum: number):
  * always producing a contiguous 1..N episode sequence up to the authoritative count.
  */
 function reconcileEpisodeList(params: {
+  title?: string | null;
   expectedCount: number | null | undefined;
   status?: string | null;
   hiEpisodes: HiAnimeEpisodeEntry[];
   anilistEpisodes: EpisodeItem[];
   jikanEpisodes: EpisodeItem[];
 }): { episodes: EpisodeItem[]; usingFallbackEpisodes: boolean } {
-  const { expectedCount, status, hiEpisodes, anilistEpisodes, jikanEpisodes } =
-    params;
+  const {
+    title,
+    expectedCount,
+    status,
+    hiEpisodes,
+    anilistEpisodes,
+    jikanEpisodes,
+  } = params;
 
-  const isAiring = Boolean(status?.toLowerCase().includes("airing"));
+  const statusLower = status?.toLowerCase() ?? "";
+  const isAiring =
+    statusLower === "currently airing" ||
+    statusLower === "releasing" ||
+    statusLower === "current";
   const rawExpected =
     expectedCount && expectedCount > 0
       ? Math.min(expectedCount, MAX_EPISODES_CAP)
@@ -672,11 +683,18 @@ function reconcileEpisodeList(params: {
     targetCount = Math.min(hiEpisodes.length, MAX_EPISODES_CAP);
   }
 
-  // Detect merged multi-cour HiAnime entries (e.g. "To the Top (Part 1+2)" [25 ep]
-  // matched on a 12-13 ep season) so we don't attach wrong-cour HiAnime episode IDs
+  // On merged multi-cour HiAnime entries (e.g. "To the Top (Part 1+2)" [25 ep]),
+  // Part 1 still maps cleanly to episodes 1..targetCount, whereas Part 2 must not
+  // reuse Part 1's episode IDs unless the matched HiAnime entry is Part 2 sized.
+  const isExplicitPart2 = /\b(?:part\s*2|cour\s*2|2nd\s*season)\b/i.test(
+    title ?? ""
+  );
   const hiMatchesSingleCour =
     hiEpisodes.length > 0 &&
-    (rawExpected === 0 || hiEpisodes.length <= rawExpected + 2 || rawExpected < 6);
+    (rawExpected === 0 ||
+      hiEpisodes.length <= rawExpected + 2 ||
+      rawExpected < 6 ||
+      !isExplicitPart2);
 
   const byNum = new Map<number, EpisodeItem>();
 
@@ -940,6 +958,7 @@ export async function fetchAnimeDetailAndEpisodes(
       activeAnime = { ...activeAnime, mal_id: malId, has_mal_id: true };
     }
     const reconciled = reconcileEpisodeList({
+      title: selected.title_english || selected.title,
       expectedCount: selected.aired_episodes ?? selected.episodes,
       status: selected.status,
       hiEpisodes: hiEps,
@@ -1071,6 +1090,7 @@ export async function fetchAnimeDetailAndEpisodes(
   }
 
   const reconciled = reconcileEpisodeList({
+    title: activeAnime.title_english || activeAnime.title,
     expectedCount: activeAnime.aired_episodes ?? activeAnime.episodes,
     status: activeAnime.status,
     hiEpisodes,
@@ -1328,7 +1348,9 @@ function collectAniListSeasonGraph(
     if (!existing || (!existing.relations && node.relations)) {
       nodesById.set(node.id, node);
     }
-    if (isTopLevel || node.relations) {
+    // AniList truncates nested `relations` with empty edges at depth 2,
+    // so only mark a node queried when fetched at top level.
+    if (isTopLevel) {
       queriedIds.add(node.id);
     }
 
@@ -1527,8 +1549,8 @@ export async function fetchAnimeSeasonsChain(
           rootNode.id
         );
 
-        // Expand any unqueried chain endpoints (head or tail) up to 3 hops further
-        for (let ext = 0; ext < 3; ext++) {
+        // Expand any unqueried chain endpoints (head or tail) up to 5 hops further
+        for (let ext = 0; ext < 5; ext++) {
           const nextBoundary = result.boundaryIds.find(
             (id) => !queriedIds.has(id)
           );

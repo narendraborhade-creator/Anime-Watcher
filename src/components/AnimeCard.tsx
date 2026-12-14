@@ -23,7 +23,11 @@ export function AnimeCard({
 }: AnimeCardProps) {
   const poster =
     anime.images?.jpg?.large_image_url || anime.images?.jpg?.image_url;
-  const isAiring = anime.status?.toLowerCase().includes("airing");
+  const statusLower = anime.status?.toLowerCase() ?? "";
+  const isAiring =
+    statusLower === "currently airing" ||
+    statusLower === "releasing" ||
+    statusLower === "current";
   const epDisplay =
     anime.episodes && anime.episodes > 0
       ? anime.episodes
