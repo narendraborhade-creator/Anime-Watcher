@@ -24,6 +24,14 @@ export function AnimeCard({
   const poster =
     anime.images?.jpg?.large_image_url || anime.images?.jpg?.image_url;
   const isAiring = anime.status?.toLowerCase().includes("airing");
+  const epDisplay =
+    anime.episodes && anime.episodes > 0
+      ? anime.episodes
+      : anime.aired_episodes && anime.aired_episodes > 0
+        ? anime.aired_episodes
+        : anime.sub_count && anime.sub_count > 0
+          ? anime.sub_count
+          : null;
 
   return (
     <article className="group relative flex flex-col border border-cyan-500/25 bg-[#0a0e17]/90 transition-all duration-200 hover:-translate-y-1 hover:border-cyan-400/80 hover:shadow-[0_0_18px_rgba(5,217,232,0.22)]">
@@ -89,7 +97,7 @@ export function AnimeCard({
             ★ {anime.score ? anime.score.toFixed(1) : "N/A"}
           </span>
           <span className="tabular-nums text-cyan-200/80">
-            {anime.episodes ? `${anime.episodes} EP` : "ONGOING"}
+            {epDisplay ? `${epDisplay} EP` : "ONGOING"}
           </span>
         </div>
 

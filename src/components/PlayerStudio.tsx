@@ -746,9 +746,9 @@ export function PlayerStudio({
                             <span className="max-w-[180px] truncate">
                               {season.title_english || season.title}
                             </span>
-                            {season.episodes && (
+                            {(season.episodes || season.aired_episodes) && (
                               <span className="text-[10px] text-[#6d8ba8]">
-                                ({season.episodes} ep)
+                                ({season.episodes || season.aired_episodes} ep)
                               </span>
                             )}
                           </button>

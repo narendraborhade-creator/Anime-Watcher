@@ -85,6 +85,7 @@ export function pickBestHiAnimeCandidate(
   if (targetNorms.length === 0) return results[0];
 
   const seasonRegex = /\b(?:season\s*\d+|2nd|3rd|4th|5th|part\s*\d+|final\s*season)\b/i;
+  const part2Regex = /\b(?:2nd\s*season|part\s*2|cour\s*2)\b/i;
   const extraRegex = /\b(?:recap|special|specials|pv|preview|commemorative|mini|chibi|summary)\b/i;
   const expectedTypeUpper = (options.expectedType || "").toUpperCase();
   const expectedEps = options.expectedEpisodes ?? null;
@@ -96,16 +97,25 @@ export function pickBestHiAnimeCandidate(
     const rTitle = normalizeTitle(item.title);
     const rJp = normalizeTitle(item.title_jp || "");
     const rCombined = `${rTitle} ${rJp}`.trim();
+    const itemEps =
+      item.ep_count && item.ep_count > 0
+        ? item.ep_count
+        : item.sub_count && item.sub_count > 0
+          ? item.sub_count
+          : null;
     let itemBest = -Infinity;
 
     for (const tNorm of targetNorms) {
       let score = 0;
       const tWords = tNorm.split(" ").filter((w) => w.length > 1);
       const tHasSeason = seasonRegex.test(tNorm);
-      const rHasSeason = seasonRegex.test(rCombined);
+      const rHasComboPart = /\bpart\s*1\s*2\b/i.test(rCombined);
+      const rHasSeason = seasonRegex.test(rCombined) && !rHasComboPart;
       if (options.requireSeasonMatch && tHasSeason !== rHasSeason) {
         continue;
       }
+      const tHasPart2 = part2Regex.test(tNorm);
+      const rHasPart2 = part2Regex.test(rCombined);
       const tHasExtra = extraRegex.test(tNorm);
       const rHasExtra = extraRegex.test(rCombined);
 
@@ -123,6 +133,10 @@ export function pickBestHiAnimeCandidate(
         score += 40;
       } else {
         score -= 65;
+      }
+
+      if (tHasPart2 !== rHasPart2 && !rHasComboPart) {
+        score -= 80;
       }
 
       if (rHasExtra && !tHasExtra) {
@@ -144,13 +158,13 @@ export function pickBestHiAnimeCandidate(
         }
       }
 
-      if (expectedEps && expectedEps > 1 && item.ep_count) {
-        if (item.ep_count === expectedEps) {
+      if (expectedEps && expectedEps > 1 && itemEps) {
+        if (itemEps === expectedEps) {
           score += 50;
-        } else if (item.ep_count <= 2 && expectedEps >= 6) {
+        } else if (itemEps <= 2 && expectedEps >= 6) {
           score -= 45;
         } else {
-          score -= Math.min(25, Math.abs(item.ep_count - expectedEps));
+          score -= Math.min(25, Math.abs(itemEps - expectedEps));
         }
       }
 
@@ -182,6 +196,16 @@ function decodeBase64Utf8(b64: string): string | null {
 
 export function mapHiAnimeSuggestItem(item: HiAnimeSuggestItem): AnimeSummary {
   const poster = item.poster_url || "";
+  const resolvedEpCount =
+    item.ep_count && item.ep_count > 0
+      ? item.ep_count
+      : item.sub_count && item.sub_count > 0
+        ? item.sub_count
+        : null;
+  const resolvedAired =
+    item.sub_count && item.sub_count > 0
+      ? item.sub_count
+      : resolvedEpCount;
   return {
     mal_id: item.id,
     hianime_id: item.id,
@@ -192,8 +216,8 @@ export function mapHiAnimeSuggestItem(item: HiAnimeSuggestItem): AnimeSummary {
     synopsis: null,
     score: null,
     type: item.type || "TV",
-    episodes: item.ep_count ?? item.sub_count ?? null,
-    aired_episodes: item.sub_count ?? item.ep_count ?? null,
+    episodes: resolvedEpCount,
+    aired_episodes: resolvedAired,
     status: null,
     year: item.year ?? null,
     rating: item.rating ?? null,
@@ -280,11 +304,15 @@ export async function findBestHiAnimeMatch(
           const tn = t ? normalizeTitle(t) : "";
           return tn && (pNorm === tn || pJpNorm === tn);
         });
+        const pickedEps =
+          picked.ep_count && picked.ep_count > 0
+            ? picked.ep_count
+            : picked.sub_count ?? 0;
         if (
           hasExact &&
           (!options.expectedEpisodes ||
-            !picked.ep_count ||
-            picked.ep_count === options.expectedEpisodes)
+            !pickedEps ||
+            pickedEps === options.expectedEpisodes)
         ) {
           return picked;
         }
